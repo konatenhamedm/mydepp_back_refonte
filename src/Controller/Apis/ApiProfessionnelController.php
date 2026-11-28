@@ -2034,8 +2034,108 @@ Situation professionnelle * */
      * Liste paginée des professionnels pour le retrait des cartes.
      * Un professionnel est "à jour" lorsque l'année en cours figure dans son numéro
      * d'identification (ex : MS2026OPTLO0198.0787 en 2026).
-     * Paramètres : etat=a_jour|non_a_jour, page, limit, search
+     * Tous les filtres avancés sont appliqués côté serveur en DQL.
      */
+    #[Route('/cartes/filtres', methods: ['GET'])]
+    #[OA\Tag(name: 'professionnel')]
+    public function filtresCartes(
+        ProfessionRepository $professionRepository,
+        RegionRepository $regionRepository,
+        DistrictRepository $districtRepository,
+        VilleRepository $villeRepository,
+        CommuneRepository $communeRepository,
+        CiviliteRepository $civiliteRepository,
+        ProfessionnelRepository $professionnelRepository
+    ): Response {
+        try {
+            $professions = array_map(
+                static fn ($item) => ['id' => $item->getId(), 'libelle' => $item->getLibelle()],
+                $professionRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $regions = array_map(
+                static fn ($item) => ['id' => $item->getId(), 'libelle' => $item->getLibelle()],
+                $regionRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $districts = array_map(
+                static fn ($item) => [
+                    'id' => $item->getId(),
+                    'libelle' => $item->getLibelle(),
+                    'regionId' => $item->getRegion()?->getId(),
+                ],
+                $districtRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $villes = array_map(
+                static fn ($item) => [
+                    'id' => $item->getId(),
+                    'libelle' => $item->getLibelle(),
+                    'districtId' => $item->getDistrict()?->getId(),
+                ],
+                $villeRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $communes = array_map(
+                static fn ($item) => [
+                    'id' => $item->getId(),
+                    'libelle' => $item->getLibelle(),
+                    'villeId' => $item->getVille()?->getId(),
+                ],
+                $communeRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $civilites = array_map(
+                static fn ($item) => ['id' => $item->getId(), 'libelle' => $item->getLibelle()],
+                $civiliteRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $rawAnnees = $professionnelRepository->createQueryBuilder('p')
+                ->select('DISTINCT SUBSTRING(p.code, 3, 4) AS annee')
+                ->where("p.code LIKE 'MS20%'")
+                ->orderBy('annee', 'DESC')
+                ->getQuery()
+                ->getScalarResult();
+
+            $anneesCode = [];
+            foreach ($rawAnnees as $r) {
+                $val = trim((string) ($r['annee'] ?? ''));
+                if (preg_match('/^\d{4}$/', $val)) {
+                    $anneesCode[] = $val;
+                }
+            }
+
+            $rawModeles = $professionnelRepository->createQueryBuilder('p')
+                ->select('DISTINCT p.dernierModeleRetrait AS modele')
+                ->where('p.dernierModeleRetrait IS NOT NULL')
+                ->andWhere("p.dernierModeleRetrait <> ''")
+                ->orderBy('p.dernierModeleRetrait', 'ASC')
+                ->getQuery()
+                ->getScalarResult();
+
+            $modelesEnvoyes = array_values(array_filter(array_map(
+                static fn ($r) => trim((string) ($r['modele'] ?? '')),
+                $rawModeles
+            )));
+
+            return $this->json([
+                'code' => 200,
+                'data' => [
+                    'professions'    => $professions,
+                    'regions'        => $regions,
+                    'districts'      => $districts,
+                    'villes'         => $villes,
+                    'communes'       => $communes,
+                    'civilites'      => $civilites,
+                    'anneesCode'     => $anneesCode,
+                    'modelesEnvoyes' => $modelesEnvoyes,
+                ],
+            ]);
+        } catch (\Exception $e) {
+            return $this->json(['code' => 500, 'message' => $e->getMessage(), 'data' => []], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
     #[Route('/cartes/liste', methods: ['GET'])]
     #[OA\Tag(name: 'professionnel')]
     public function listeCartes(Request $request, ProfessionnelRepository $professionnelRepository, UserRepository $userRepository): Response
@@ -2053,12 +2153,61 @@ Situation professionnelle * */
             $search = trim((string) $request->query->get('search', ''));
             $annee  = (new \DateTime())->format('Y');
 
-            $build = function (string $mode, string $subRetrait = 'tous') use ($professionnelRepository, $annee, $search) {
+            // Filtres avancés côté serveur
+            $professionId     = (int) $request->query->get('profession_id', 0);
+            $regionId         = (int) $request->query->get('region_id', 0);
+            $districtId       = (int) $request->query->get('district_id', 0);
+            $villeId          = (int) $request->query->get('ville_id', 0);
+            $communeId        = (int) $request->query->get('commune_id', 0);
+            $civiliteId       = (int) $request->query->get('civilite_id', 0);
+            $anneeCode        = trim((string) $request->query->get('annee_code', ''));
+            $etatNotification = trim((string) $request->query->get('etat_notification', ''));
+            $modeleEnvoye     = trim((string) $request->query->get('modele_envoye', ''));
+            $dateEnvoiDebut   = trim((string) $request->query->get('date_envoi_debut', ''));
+            $dateEnvoiFin     = trim((string) $request->query->get('date_envoi_fin', ''));
+            $dateRetraitDebut = trim((string) $request->query->get('date_retrait_debut', ''));
+            $dateRetraitFin   = trim((string) $request->query->get('date_retrait_fin', ''));
+            $tri              = trim((string) $request->query->get('tri', 'recent'));
+
+            $parseDateBound = static function (string $val, bool $endOfDay): ?\DateTime {
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $val)) {
+                    return null;
+                }
+                try {
+                    return new \DateTime($val . ($endOfDay ? ' 23:59:59' : ' 00:00:00'));
+                } catch (\Exception) {
+                    return null;
+                }
+            };
+
+            $dtEnvoiDebut   = $parseDateBound($dateEnvoiDebut, false);
+            $dtEnvoiFin     = $parseDateBound($dateEnvoiFin, true);
+            $dtRetraitDebut = $parseDateBound($dateRetraitDebut, false);
+            $dtRetraitFin   = $parseDateBound($dateRetraitFin, true);
+
+            $build = function (string $mode, string $subRetrait = 'tous', bool $applyRetraitOnOtherTabs = false) use (
+                $professionnelRepository,
+                $annee,
+                $search,
+                $professionId,
+                $regionId,
+                $districtId,
+                $villeId,
+                $communeId,
+                $civiliteId,
+                $anneeCode,
+                $etatNotification,
+                $modeleEnvoye,
+                $dtEnvoiDebut,
+                $dtEnvoiFin,
+                $dtRetraitDebut,
+                $dtRetraitFin,
+                $tri
+            ) {
                 $qb = $professionnelRepository->createQueryBuilder('p');
 
                 if ($mode === 'emails_envoyes') {
-                    $qb->andWhere('p.emailRetraitEnvoyeAt IS NOT NULL')
-                        ->orderBy('p.emailRetraitEnvoyeAt', 'DESC');
+                    $qb->andWhere('p.emailRetraitEnvoyeAt IS NOT NULL');
 
                     if ($subRetrait === 'non_retiree') {
                         $qb->andWhere('(p.carteRetiree IS NULL OR p.carteRetiree = false)');
@@ -2069,8 +2218,7 @@ Situation professionnelle * */
                     $qb->andWhere('p.code IS NOT NULL')
                         ->andWhere("p.code <> ''")
                         ->andWhere('p.status NOT IN (:exclus)')
-                        ->setParameter('exclus', ['attente', 'rejete', 'refuse', 'accepte'])
-                        ->orderBy('p.id', 'DESC');
+                        ->setParameter('exclus', ['attente', 'rejete', 'refuse', 'accepte']);
 
                     // À jour : année du numéro (MSaaaa…) >= année en cours.
                     if ($mode === 'a_jour') {
@@ -2079,25 +2227,119 @@ Situation professionnelle * */
                         $qb->andWhere("(p.code NOT LIKE 'MS%' OR SUBSTRING(p.code, 3, 4) < :annee)");
                     }
                     $qb->setParameter('annee', $annee);
+
+                    if ($applyRetraitOnOtherTabs) {
+                        if ($subRetrait === 'non_retiree') {
+                            $qb->andWhere('(p.carteRetiree IS NULL OR p.carteRetiree = false)');
+                        } elseif ($subRetrait === 'retiree') {
+                            $qb->andWhere('p.carteRetiree = true');
+                        }
+                    }
                 }
 
+                // Recherche globale texte
                 if ($search !== '') {
-                    $qb->andWhere('(p.nom LIKE :s OR p.prenoms LIKE :s OR p.code LIKE :s OR p.email LIKE :s OR p.number LIKE :s)')
-                        ->setParameter('s', '%' . $search . '%');
+                    $qb->andWhere(
+                        "(p.nom LIKE :s OR p.prenoms LIKE :s OR CONCAT(COALESCE(p.nom, ''), ' ', COALESCE(p.prenoms, '')) LIKE :s OR p.code LIKE :s OR p.email LIKE :s OR p.number LIKE :s OR p.lieuExercicePro LIKE :s OR p.organisationNom LIKE :s)"
+                    )->setParameter('s', '%' . $search . '%');
+                }
+
+                // Critères avancés serveur
+                if ($professionId > 0) {
+                    $qb->andWhere('IDENTITY(p.profession) = :professionId')
+                        ->setParameter('professionId', $professionId);
+                }
+                if ($regionId > 0) {
+                    $qb->andWhere('IDENTITY(p.region) = :regionId')
+                        ->setParameter('regionId', $regionId);
+                }
+                if ($districtId > 0) {
+                    $qb->andWhere('IDENTITY(p.district) = :districtId')
+                        ->setParameter('districtId', $districtId);
+                }
+                if ($villeId > 0) {
+                    $qb->andWhere('IDENTITY(p.ville) = :villeId')
+                        ->setParameter('villeId', $villeId);
+                }
+                if ($communeId > 0) {
+                    $qb->andWhere('IDENTITY(p.commune) = :communeId')
+                        ->setParameter('communeId', $communeId);
+                }
+                if ($civiliteId > 0) {
+                    $qb->andWhere('IDENTITY(p.civilite) = :civiliteId')
+                        ->setParameter('civiliteId', $civiliteId);
+                }
+                if ($anneeCode !== '' && preg_match('/^\d{4}$/', $anneeCode)) {
+                    $qb->andWhere('p.code LIKE :anneeCodePrefix')
+                        ->setParameter('anneeCodePrefix', 'MS' . $anneeCode . '%');
+                }
+                if ($mode !== 'emails_envoyes') {
+                    if ($etatNotification === 'notifie') {
+                        $qb->andWhere('p.emailRetraitEnvoyeAt IS NOT NULL');
+                    } elseif ($etatNotification === 'non_notifie') {
+                        $qb->andWhere('p.emailRetraitEnvoyeAt IS NULL');
+                    }
+                }
+                if ($modeleEnvoye !== '') {
+                    $qb->andWhere('p.dernierModeleRetrait = :modeleEnvoye')
+                        ->setParameter('modeleEnvoye', $modeleEnvoye);
+                }
+                if ($dtEnvoiDebut !== null) {
+                    $qb->andWhere('p.emailRetraitEnvoyeAt >= :dtEnvoiDebut')
+                        ->setParameter('dtEnvoiDebut', $dtEnvoiDebut);
+                }
+                if ($dtEnvoiFin !== null) {
+                    $qb->andWhere('p.emailRetraitEnvoyeAt <= :dtEnvoiFin')
+                        ->setParameter('dtEnvoiFin', $dtEnvoiFin);
+                }
+                if ($dtRetraitDebut !== null) {
+                    $qb->andWhere('p.carteRetireeAt >= :dtRetraitDebut')
+                        ->setParameter('dtRetraitDebut', $dtRetraitDebut);
+                }
+                if ($dtRetraitFin !== null) {
+                    $qb->andWhere('p.carteRetireeAt <= :dtRetraitFin')
+                        ->setParameter('dtRetraitFin', $dtRetraitFin);
+                }
+
+                // Tri côté serveur
+                switch ($tri) {
+                    case 'nom_asc':
+                        $qb->orderBy('p.nom', 'ASC')->addOrderBy('p.prenoms', 'ASC');
+                        break;
+                    case 'nom_desc':
+                        $qb->orderBy('p.nom', 'DESC')->addOrderBy('p.prenoms', 'DESC');
+                        break;
+                    case 'envoi_desc':
+                        $qb->orderBy('p.emailRetraitEnvoyeAt', 'DESC')->addOrderBy('p.id', 'DESC');
+                        break;
+                    case 'retrait_desc':
+                        $qb->orderBy('p.carteRetireeAt', 'DESC')->addOrderBy('p.id', 'DESC');
+                        break;
+                    case 'code_asc':
+                        $qb->orderBy('p.code', 'ASC');
+                        break;
+                    case 'recent':
+                    default:
+                        if ($mode === 'emails_envoyes') {
+                            $qb->orderBy('p.emailRetraitEnvoyeAt', 'DESC')->addOrderBy('p.id', 'DESC');
+                        } else {
+                            $qb->orderBy('p.id', 'DESC');
+                        }
+                        break;
                 }
 
                 return $qb;
             };
 
-            $count = fn (string $mode, string $subRetrait = 'tous') => (int) (clone $build($mode, $subRetrait))
+            $count = static fn (string $mode, string $subRetrait = 'tous', bool $applyRetraitOnOtherTabs = false) => (int) (clone $build($mode, $subRetrait, $applyRetraitOnOtherTabs))
                 ->select('COUNT(p.id)')
                 ->resetDQLPart('orderBy')
                 ->getQuery()
                 ->getSingleScalarResult();
 
-            $total = $count($etat, $etat === 'emails_envoyes' ? $statutRetrait : 'tous');
+            $total = $count($etat, $statutRetrait, true);
 
-            $rows = $build($etat, $etat === 'emails_envoyes' ? $statutRetrait : 'tous')
+            $rows = $build($etat, $statutRetrait, true)
                 ->setFirstResult(($page - 1) * $limit)
                 ->setMaxResults($limit)
                 ->getQuery()
@@ -2117,6 +2359,9 @@ Situation professionnelle * */
                         'number'               => $p->getNumber(),
                         'status'               => $p->getStatus(),
                         'profession'           => ['libelle' => $p->getProfession()?->getLibelle()],
+                        'region'               => $p->getRegion()?->getLibelle(),
+                        'ville'                => $p->getVille()?->getLibelle(),
+                        'commune'              => $p->getCommune()?->getLibelle(),
                         'emailRetraitEnvoyeAt' => $p->getEmailRetraitEnvoyeAt()?->format(\DateTimeInterface::ATOM),
                         'nbRelancesRetrait'    => $p->getNbRelancesRetrait() ?? 0,
                         'dernierModeleRetrait' => $p->getDernierModeleRetrait(),
@@ -2133,8 +2378,8 @@ Situation professionnelle * */
                 'data'       => $items,
                 'pagination' => ['currentPage' => $page, 'totalItems' => $total, 'itemsPerPage' => $limit],
                 'tabCounts'  => [
-                    'a_jour'             => $count('a_jour'),
-                    'non_a_jour'         => $count('non_a_jour'),
+                    'a_jour'             => $count('a_jour', $statutRetrait, true),
+                    'non_a_jour'         => $count('non_a_jour', $statutRetrait, true),
                     'emails_envoyes'     => $count('emails_envoyes', 'tous'),
                     'en_attente_retrait' => $count('emails_envoyes', 'non_retiree'),
                     'cartes_retirees'    => $count('emails_envoyes', 'retiree'),
