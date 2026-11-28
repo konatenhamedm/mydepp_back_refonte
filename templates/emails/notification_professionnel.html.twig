@@ -27,14 +27,21 @@
 
     <div class="header">
         <img src="https://backend.leadagro.net/logo.png" alt="Logo DEPPS" style="height: 60px; width: auto; margin-right: 15px; display: inline-block; vertical-align: middle;">
-<img src="https://backend.leadagro.net/depps.jpeg" alt="Logo DEPPS" style="height: 60px; width: auto; display: inline-block; vertical-align: middle;">
+        <img src="https://backend.leadagro.net/depps.jpeg" alt="Logo DEPPS" style="height: 60px; width: auto; display: inline-block; vertical-align: middle;">
         <h2>Direction des Établissements Privés et des Professions Sanitaires</h2>
     </div>
 
     <div class="body">
         <p>Bonjour <strong>{{ nomComplet }}</strong>,</p>
 
-        {% if type == 'carte_prete' %}
+        {% if paragraphes is defined and paragraphes is not empty %}
+            <span class="badge {{ type == 'carte_prete' ? 'badge-accepte' : 'badge-soumis' }}">
+                {{ badgeLabel is defined and badgeLabel ? badgeLabel : (type == 'carte_prete' ? 'Carte professionnelle prête' : 'Dossier incomplet') }}
+            </span>
+            {% for para in paragraphes %}
+                <p>{{ para }}</p>
+            {% endfor %}
+        {% elseif type == 'carte_prete' %}
             <span class="badge badge-accepte">Carte professionnelle prête</span>
             <p>À l'issue de la session du comité de recensement, votre demande a obtenu une <strong>suite favorable</strong>.</p>
             <p>À cet effet, vous êtes prié(e) de passer à la <strong>Direction des Établissements Privés et des Professions Sanitaires (DEPPS), porte 16</strong>, pour retirer votre carte professionnelle.</p>
