@@ -9,6 +9,7 @@ use App\Entity\Etablissement;
 use App\Entity\EtablissementTerrain;
 use App\Entity\Fichier;
 use App\Service\PlaqueGeolocalisation;
+use App\Repository\CommuneRepository;
 use App\Repository\EtablissementRepository;
 use App\Repository\EtablissementTerrainRepository;
 use Psr\Cache\CacheItemPoolInterface;
@@ -174,6 +175,22 @@ class ApiTerrainController extends ApiInterface
         ];
     }
 
+    #[Route('/public/communes', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function communes(Request $request, CommuneRepository $repository): Response
+    {
+        if ($denied = $this->checkAgentAccess($request)) {
+            return $denied;
+        }
+
+        $data = [];
+        foreach ($repository->findBy([], ['libelle' => 'ASC']) as $c) {
+            $data[] = ['id' => $c->getId(), 'libelle' => mb_strtoupper((string) $c->getLibelle()), 'ville' => $c->getVille()?->getLibelle()];
+        }
+
+        return $this->json(['code' => 200, 'data' => $data]);
+    }
+
     #[Route('/public/etablissements/recherche', methods: ['GET'])]
     #[OA\Tag(name: 'terrain')]
     public function rechercher(Request $request, EtablissementRepository $repository): Response
@@ -237,7 +254,7 @@ class ApiTerrainController extends ApiInterface
         description: 'Multipart : nom, adresse, commune?, quartier?, whatsapp?, latitude, longitude, precisionMetres?, photoFacade, photoInterieur1, photoInterieur2.',
     )]
     #[OA\Tag(name: 'terrain')]
-    public function creerInconnu(Request $request, EtablissementTerrainRepository $repository): Response
+    public function creerInconnu(Request $request, EtablissementTerrainRepository $repository, CommuneRepository $communeRepository): Response
     {
         if ($denied = $this->checkAgentAccess($request)) {
             return $denied;
@@ -249,6 +266,16 @@ class ApiTerrainController extends ApiInterface
         $whatsapp = trim((string) $request->request->get('whatsapp', ''));
         if ($agentNom === '' || $nom === '' || $adresse === '' || $whatsapp === '') {
             return $this->json(['code' => 422, 'message' => 'Le nom de l’agent, le nom de l’établissement, l’adresse et le numéro WhatsApp sont obligatoires.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $commune = $this->majuscules($request->request->get('commune'));
+        if ($commune === '') {
+            return $this->json(['code' => 422, 'message' => 'La commune est obligatoire.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $communeBase = $communeRepository->createQueryBuilder('c')
+            ->where('UPPER(c.libelle) = :l')->setParameter('l', $commune)
+            ->setMaxResults(1)->getQuery()->getOneOrNullResult();
+        if (!$communeBase) {
+            return $this->json(['code' => 422, 'message' => 'Commune inconnue : choisissez-la dans la liste.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
         if (!preg_match('/^\+?[0-9 .\-]{8,20}$/', $whatsapp)) {
             return $this->json(['code' => 422, 'message' => 'Numéro WhatsApp invalide.'], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -277,7 +304,7 @@ class ApiTerrainController extends ApiInterface
         $terrain = (new EtablissementTerrain())
             ->setNom(mb_substr($nom, 0, 255))
             ->setAdresse(mb_substr($adresse, 0, 500))
-            ->setCommune($this->texteOuNull($this->majuscules($request->request->get('commune')), 100))
+            ->setCommune(mb_substr($commune, 0, 100))
             ->setQuartier($this->texteOuNull($this->majuscules($request->request->get('quartier')), 100))
             ->setWhatsapp(mb_substr($whatsapp, 0, 50))
             ->setLatitude((string) $coords[0])
