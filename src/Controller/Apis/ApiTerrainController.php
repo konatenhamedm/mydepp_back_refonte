@@ -8,6 +8,7 @@ use App\Controller\Apis\Config\ApiInterface;
 use App\Entity\Etablissement;
 use App\Entity\EtablissementTerrain;
 use App\Entity\Fichier;
+use App\Service\PlaqueGeolocalisation;
 use App\Repository\EtablissementRepository;
 use App\Repository\EtablissementTerrainRepository;
 use Psr\Cache\CacheItemPoolInterface;
@@ -242,10 +243,15 @@ class ApiTerrainController extends ApiInterface
             return $denied;
         }
 
-        $nom = trim((string) $request->request->get('nom', ''));
-        $adresse = trim((string) $request->request->get('adresse', ''));
-        if ($nom === '' || $adresse === '') {
-            return $this->json(['code' => 422, 'message' => 'Le nom et l’adresse sont obligatoires.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        $nom = $this->majuscules($request->request->get('nom'));
+        $adresse = $this->majuscules($request->request->get('adresse'));
+        $agentNom = $this->majuscules($request->request->get('agentNom'));
+        $whatsapp = trim((string) $request->request->get('whatsapp', ''));
+        if ($agentNom === '' || $nom === '' || $adresse === '' || $whatsapp === '') {
+            return $this->json(['code' => 422, 'message' => 'Le nom de l’agent, le nom de l’établissement, l’adresse et le numéro WhatsApp sont obligatoires.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        if (!preg_match('/^\+?[0-9 .\-]{8,20}$/', $whatsapp)) {
+            return $this->json(['code' => 422, 'message' => 'Numéro WhatsApp invalide.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         $coords = $this->lireCoordonnees($request->request->get('latitude'), $request->request->get('longitude'));
@@ -271,14 +277,14 @@ class ApiTerrainController extends ApiInterface
         $terrain = (new EtablissementTerrain())
             ->setNom(mb_substr($nom, 0, 255))
             ->setAdresse(mb_substr($adresse, 0, 500))
-            ->setCommune($this->texteOuNull($request->request->get('commune'), 100))
-            ->setQuartier($this->texteOuNull($request->request->get('quartier'), 100))
-            ->setWhatsapp($this->texteOuNull($request->request->get('whatsapp'), 50))
+            ->setCommune($this->texteOuNull($this->majuscules($request->request->get('commune')), 100))
+            ->setQuartier($this->texteOuNull($this->majuscules($request->request->get('quartier')), 100))
+            ->setWhatsapp(mb_substr($whatsapp, 0, 50))
             ->setLatitude((string) $coords[0])
             ->setLongitude((string) $coords[1])
             ->setPrecisionMetres(is_numeric($request->request->get('precisionMetres')) ? (float) $request->request->get('precisionMetres') : null)
-            ->setAgentNom($this->texteOuNull($request->request->get('agentNom'), 150))
-            ->setCommentaire($this->texteOuNull($request->request->get('commentaire'), 2000));
+            ->setAgentNom(mb_substr($agentNom, 0, 150))
+            ->setCommentaire($this->texteOuNull($this->majuscules($request->request->get('commentaire')), 2000));
 
         $dossier = $this->getUploadDir(self::UPLOAD_SUBDIR, true);
         foreach ($fichiers as $champ => $file) {
@@ -295,6 +301,11 @@ class ApiTerrainController extends ApiInterface
             'message' => 'Établissement enregistré. Il sera examiné par la DEPPS.',
             'data' => $this->serializeTerrain($terrain),
         ]);
+    }
+
+    private function majuscules(mixed $v): string
+    {
+        return mb_strtoupper(trim((string) ($v ?? '')));
     }
 
     private function texteOuNull(mixed $v, int $max): ?string
@@ -348,5 +359,61 @@ class ApiTerrainController extends ApiInterface
         $repository->add($terrain, true);
 
         return $this->json(['code' => 200, 'data' => $this->serializeTerrain($terrain)]);
+    }
+
+    /** Établissements officiels dont la position a été relevée sur le terrain (à contrôler / réinitialiser). */
+    #[Route('/geolocalisations', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function listerGeolocalisations(EtablissementRepository $repository): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
+
+        $etabs = $repository->createQueryBuilder('e')
+            ->where('e.precisionGeolocalisation = :p')
+            ->setParameter('p', 'gps_terrain')
+            ->orderBy('e.updatedAt', 'DESC')
+            ->setMaxResults(500)
+            ->getQuery()->getResult();
+
+        return $this->json([
+            'code' => 200,
+            'data' => array_map(fn (Etablissement $e) => $this->serializeEtablissement($e) + [
+                'updatedAt' => $e->getUpdatedAt()?->format(\DateTimeInterface::ATOM),
+            ], $etabs),
+        ]);
+    }
+
+    /** Efface la position relevée sur le terrain et rétablit l'estimation automatique. */
+    #[Route('/geolocalisations/{id}/reinitialiser', methods: ['POST', 'PUT'], requirements: ['id' => '\d+'])]
+    #[OA\Tag(name: 'terrain')]
+    public function reinitialiserGeolocalisation(int $id, EtablissementRepository $repository): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
+
+        $etab = $repository->find($id);
+        if (!$etab) {
+            return $this->json(['code' => 404, 'message' => 'Établissement introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+
+        $geo = PlaqueGeolocalisation::estimerAvecContexte(
+            $etab->getAdresse(),
+            $etab->getImmatriculation(),
+            $etab->getDistrict()?->getLibelle(),
+            $etab->getRegion()?->getLibelle(),
+            ($etab->getNumeroDossier() ?? '') . '|' . ($etab->getDenomination() ?? '')
+        );
+        $etab->setLatitude($geo !== null ? (string) $geo['latitude'] : null);
+        $etab->setLongitude($geo !== null ? (string) $geo['longitude'] : null);
+        $etab->setLieuGeolocalisation($geo['lieu'] ?? null);
+        $etab->setPrecisionGeolocalisation($geo['precision'] ?? null);
+        $etab->setUpdatedBy($this->getUser());
+        $etab->setUpdatedAt();
+        $repository->add($etab, true);
+
+        return $this->json(['code' => 200, 'message' => 'Géolocalisation réinitialisée.', 'data' => $this->serializeEtablissement($etab)]);
     }
 }
