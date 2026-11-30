@@ -1,0 +1,352 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controller\Apis;
+
+use App\Controller\Apis\Config\ApiInterface;
+use App\Entity\Etablissement;
+use App\Entity\EtablissementTerrain;
+use App\Entity\Fichier;
+use App\Repository\EtablissementRepository;
+use App\Repository\EtablissementTerrainRepository;
+use Psr\Cache\CacheItemPoolInterface;
+use OpenApi\Attributes as OA;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Attribute\Route;
+
+/**
+ * Missions terrain des agents DEPPS :
+ *  - géolocaliser précisément un établissement déjà en base ;
+ *  - enregistrer un établissement inconnu (infos, GPS, photos) dans une table tampon.
+ */
+#[Route('/api/terrain')]
+class ApiTerrainController extends ApiInterface
+{
+    private const UPLOAD_SUBDIR = 'media_deeps/terrain';
+    private const MAX_PHOTO_OCTETS = 8 * 1024 * 1024;
+    private const MIMES_PHOTO = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+
+    private const TOKEN_VALIDITE = 12 * 3600;
+    private const ESSAIS_MAX = 5;
+    private const FENETRE_SECONDES = 900;
+
+    private function passphraseConfiguree(): string
+    {
+        return trim((string) ($_ENV['TERRAIN_PASSPHRASE'] ?? $_SERVER['TERRAIN_PASSPHRASE'] ?? ''));
+    }
+
+    private function signer(string $payload): string
+    {
+        return hash_hmac('sha256', $payload, (string) $this->getParameter('kernel.secret') . '|terrain|' . $this->passphraseConfiguree());
+    }
+
+    private function genererToken(): string
+    {
+        $exp = (string) (time() + self::TOKEN_VALIDITE);
+
+        return $exp . '.' . $this->signer($exp);
+    }
+
+    /** Accès public protégé par jeton, délivré après saisie de la passe-phrase. */
+    private function checkAgentAccess(Request $request): ?Response
+    {
+        $token = (string) $request->headers->get('X-Terrain-Token', '');
+        [$exp, $sig] = array_pad(explode('.', $token, 2), 2, '');
+        if ($this->passphraseConfiguree() === ''
+            || !ctype_digit($exp) || (int) $exp < time()
+            || !hash_equals($this->signer($exp), $sig)) {
+            return $this->json(['code' => 401, 'message' => 'Accès expiré ou non autorisé. Saisissez de nouveau la passe-phrase.'], Response::HTTP_UNAUTHORIZED);
+        }
+
+        return null;
+    }
+
+    #[Route('/public/acces', methods: ['POST'])]
+    #[OA\Post(summary: 'Vérifie la passe-phrase et délivre un jeton d’accès temporaire (12 h)')]
+    #[OA\Tag(name: 'terrain')]
+    public function acces(Request $request, CacheItemPoolInterface $cache): Response
+    {
+        $attendue = $this->passphraseConfiguree();
+        if ($attendue === '') {
+            return $this->json(['code' => 403, 'message' => 'Cet espace est actuellement fermé.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $item = $cache->getItem('terrain_pp_' . hash('sha256', (string) $request->getClientIp()));
+        $essais = $item->isHit() ? (int) $item->get() : 0;
+        if ($essais >= self::ESSAIS_MAX) {
+            return $this->json(['code' => 429, 'message' => 'Trop de tentatives. Réessayez dans 15 minutes.'], Response::HTTP_TOO_MANY_REQUESTS);
+        }
+
+        $body = json_decode($request->getContent(), true) ?: [];
+        $saisie = trim((string) ($body['passphrase'] ?? ''));
+        if (!hash_equals(mb_strtolower($attendue), mb_strtolower($saisie))) {
+            $item->set($essais + 1);
+            $item->expiresAfter(self::FENETRE_SECONDES);
+            $cache->save($item);
+
+            return $this->json(['code' => 403, 'message' => 'Passe-phrase incorrecte.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $cache->deleteItem($item->getKey());
+
+        return $this->json(['code' => 200, 'data' => ['token' => $this->genererToken(), 'expiresIn' => self::TOKEN_VALIDITE]]);
+    }
+
+    private function checkAdminAccess(): ?Response
+    {
+        $user = $this->getUser();
+        if (!$user || ($user->getTypeUser() !== 'ADMINISTRATEUR' && !\in_array('ROLE_ADMIN', $user->getRoles(), true) && !\in_array('ROLE_SUPER_ADMIN', $user->getRoles(), true))) {
+            return $this->json(['code' => 403, 'message' => 'Action réservée à l’administrateur.'], Response::HTTP_FORBIDDEN);
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{0: float, 1: float}|string  [lat, lng] ou message d'erreur
+     */
+    private function lireCoordonnees(mixed $lat, mixed $lng): array|string
+    {
+        if (!is_numeric($lat) || !is_numeric($lng)) {
+            return 'Latitude et longitude numériques attendues.';
+        }
+        $lat = (float) $lat;
+        $lng = (float) $lng;
+        if ($lat < 3.5 || $lat > 11.5 || $lng < -9.5 || $lng > -1.5) {
+            return 'Position hors de la Côte d’Ivoire.';
+        }
+
+        return [round($lat, 6), round($lng, 6)];
+    }
+
+    private function urlFichier(?Fichier $f): ?string
+    {
+        if (!$f || !$f->getAlt()) {
+            return null;
+        }
+
+        return '/uploads/' . ltrim((string) $f->getPath(), '/') . '/' . $f->getAlt();
+    }
+
+    private function serializeTerrain(EtablissementTerrain $t): array
+    {
+        return [
+            'id' => $t->getId(),
+            'nom' => $t->getNom(),
+            'adresse' => $t->getAdresse(),
+            'commune' => $t->getCommune(),
+            'quartier' => $t->getQuartier(),
+            'whatsapp' => $t->getWhatsapp(),
+            'latitude' => $t->getLatitude() !== null ? (float) $t->getLatitude() : null,
+            'longitude' => $t->getLongitude() !== null ? (float) $t->getLongitude() : null,
+            'precisionMetres' => $t->getPrecisionMetres(),
+            'photoFacade' => $this->urlFichier($t->getPhotoFacade()),
+            'photoInterieur1' => $this->urlFichier($t->getPhotoInterieur1()),
+            'photoInterieur2' => $this->urlFichier($t->getPhotoInterieur2()),
+            'statut' => $t->getStatut(),
+            'commentaire' => $t->getCommentaire(),
+            'etablissementIntegreId' => $t->getEtablissementIntegre()?->getId(),
+            'createdAt' => $t->getCreatedAt()?->format(\DateTimeInterface::ATOM),
+            'agentNom' => $t->getAgentNom(),
+        ];
+    }
+
+    private function serializeEtablissement(Etablissement $e): array
+    {
+        $aPosition = is_numeric($e->getLatitude()) && is_numeric($e->getLongitude());
+
+        return [
+            'id' => $e->getId(),
+            'code' => $e->getCode(),
+            'denomination' => $e->getDenomination(),
+            'adresse' => $e->getAdresse(),
+            'commune' => $e->getCommune(),
+            'quartier' => $e->getQuartier(),
+            'villeVillage' => $e->getVilleVillage(),
+            'latitude' => $aPosition ? (float) $e->getLatitude() : null,
+            'longitude' => $aPosition ? (float) $e->getLongitude() : null,
+            'precisionGeolocalisation' => $e->getPrecisionGeolocalisation(),
+            'geolocaliseSurTerrain' => $e->getPrecisionGeolocalisation() === 'gps_terrain',
+        ];
+    }
+
+    #[Route('/public/etablissements/recherche', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function rechercher(Request $request, EtablissementRepository $repository): Response
+    {
+        if ($denied = $this->checkAgentAccess($request)) {
+            return $denied;
+        }
+
+        $q = trim((string) $request->query->get('q', ''));
+        if (mb_strlen($q) < 2) {
+            return $this->json(['code' => 200, 'data' => []]);
+        }
+
+        $qb = $repository->createQueryBuilder('e')
+            ->where('e.denomination LIKE :q OR e.code LIKE :q OR e.commune LIKE :q OR e.quartier LIKE :q OR e.numeroDossier LIKE :q')
+            ->setParameter('q', '%' . addcslashes($q, '%_\\') . '%')
+            ->orderBy('e.denomination', 'ASC')
+            ->setMaxResults(20);
+
+        return $this->json([
+            'code' => 200,
+            'data' => array_map(fn (Etablissement $e) => $this->serializeEtablissement($e), $qb->getQuery()->getResult()),
+        ]);
+    }
+
+    #[Route('/public/etablissements/{id}/geolocaliser', methods: ['POST', 'PUT'], requirements: ['id' => '\d+'])]
+    #[OA\Tag(name: 'terrain')]
+    public function geolocaliser(int $id, Request $request, EtablissementRepository $repository): Response
+    {
+        if ($denied = $this->checkAgentAccess($request)) {
+            return $denied;
+        }
+
+        $etab = $repository->find($id);
+        if (!$etab) {
+            return $this->json(['code' => 404, 'message' => 'Établissement introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+
+        $body = json_decode($request->getContent(), true) ?: [];
+        $coords = $this->lireCoordonnees($body['latitude'] ?? null, $body['longitude'] ?? null);
+        if (\is_string($coords)) {
+            return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $etab->setLatitude((string) $coords[0]);
+        $etab->setLongitude((string) $coords[1]);
+        $etab->setPrecisionGeolocalisation('gps_terrain');
+        $etab->setUpdatedAt();
+        $repository->add($etab, true);
+
+        return $this->json([
+            'code' => 200,
+            'message' => 'Position enregistrée.',
+            'data' => $this->serializeEtablissement($etab),
+        ]);
+    }
+
+    #[Route('/public/etablissements-inconnus/create', methods: ['POST'])]
+    #[OA\Post(
+        summary: 'Enregistrement terrain d’un établissement absent de la base',
+        description: 'Multipart : nom, adresse, commune?, quartier?, whatsapp?, latitude, longitude, precisionMetres?, photoFacade, photoInterieur1, photoInterieur2.',
+    )]
+    #[OA\Tag(name: 'terrain')]
+    public function creerInconnu(Request $request, EtablissementTerrainRepository $repository): Response
+    {
+        if ($denied = $this->checkAgentAccess($request)) {
+            return $denied;
+        }
+
+        $nom = trim((string) $request->request->get('nom', ''));
+        $adresse = trim((string) $request->request->get('adresse', ''));
+        if ($nom === '' || $adresse === '') {
+            return $this->json(['code' => 422, 'message' => 'Le nom et l’adresse sont obligatoires.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $coords = $this->lireCoordonnees($request->request->get('latitude'), $request->request->get('longitude'));
+        if (\is_string($coords)) {
+            return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $fichiers = [];
+        foreach (['photoFacade' => true, 'photoInterieur1' => false, 'photoInterieur2' => false] as $champ => $obligatoire) {
+            $file = $request->files->get($champ);
+            if (!$file instanceof UploadedFile) {
+                if ($obligatoire) {
+                    return $this->json(['code' => 422, 'message' => 'La photo de la façade est obligatoire.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+                }
+                continue;
+            }
+            if (!$file->isValid() || $file->getSize() > self::MAX_PHOTO_OCTETS || !\in_array($file->getMimeType(), self::MIMES_PHOTO, true)) {
+                return $this->json(['code' => 422, 'message' => sprintf('Photo invalide (%s) : image de 8 Mo maximum attendue.', $champ)], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            $fichiers[$champ] = $file;
+        }
+
+        $terrain = (new EtablissementTerrain())
+            ->setNom(mb_substr($nom, 0, 255))
+            ->setAdresse(mb_substr($adresse, 0, 500))
+            ->setCommune($this->texteOuNull($request->request->get('commune'), 100))
+            ->setQuartier($this->texteOuNull($request->request->get('quartier'), 100))
+            ->setWhatsapp($this->texteOuNull($request->request->get('whatsapp'), 50))
+            ->setLatitude((string) $coords[0])
+            ->setLongitude((string) $coords[1])
+            ->setPrecisionMetres(is_numeric($request->request->get('precisionMetres')) ? (float) $request->request->get('precisionMetres') : null)
+            ->setAgentNom($this->texteOuNull($request->request->get('agentNom'), 150))
+            ->setCommentaire($this->texteOuNull($request->request->get('commentaire'), 2000));
+
+        $dossier = $this->getUploadDir(self::UPLOAD_SUBDIR, true);
+        foreach ($fichiers as $champ => $file) {
+            $fichier = $this->utils->sauvegardeFichier($dossier, 'terrain_' . uniqid(), $file, self::UPLOAD_SUBDIR);
+            if ($fichier) {
+                $terrain->{'set' . ucfirst($champ)}($fichier);
+            }
+        }
+
+        $repository->add($terrain, true);
+
+        return $this->json([
+            'code' => 200,
+            'message' => 'Établissement enregistré. Il sera examiné par la DEPPS.',
+            'data' => $this->serializeTerrain($terrain),
+        ]);
+    }
+
+    private function texteOuNull(mixed $v, int $max): ?string
+    {
+        $v = trim((string) ($v ?? ''));
+
+        return $v === '' ? null : mb_substr($v, 0, $max);
+    }
+
+    #[Route('/etablissements-inconnus', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function listerInconnus(Request $request, EtablissementTerrainRepository $repository): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
+
+        $statut = trim((string) $request->query->get('statut', ''));
+
+        return $this->json([
+            'code' => 200,
+            'data' => array_map(fn (EtablissementTerrain $t) => $this->serializeTerrain($t), $repository->findByStatut($statut !== '' ? $statut : null)),
+        ]);
+    }
+
+    #[Route('/etablissements-inconnus/{id}/statut', methods: ['PUT', 'POST'], requirements: ['id' => '\d+'])]
+    #[OA\Tag(name: 'terrain')]
+    public function changerStatut(int $id, Request $request, EtablissementTerrainRepository $repository): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
+
+        $terrain = $repository->find($id);
+        if (!$terrain) {
+            return $this->json(['code' => 404, 'message' => 'Relevé introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+
+        $body = json_decode($request->getContent(), true) ?: [];
+        $statut = (string) ($body['statut'] ?? '');
+        if (!\in_array($statut, [EtablissementTerrain::STATUT_EN_ATTENTE, EtablissementTerrain::STATUT_INTEGRE, EtablissementTerrain::STATUT_REJETE], true)) {
+            return $this->json(['code' => 422, 'message' => 'Statut invalide.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $terrain->setStatut($statut);
+        if (isset($body['commentaire'])) {
+            $terrain->setCommentaire($this->texteOuNull($body['commentaire'], 2000));
+        }
+        $terrain->setUpdatedBy($this->getUser());
+        $terrain->setUpdatedAt();
+        $repository->add($terrain, true);
+
+        return $this->json(['code' => 200, 'data' => $this->serializeTerrain($terrain)]);
+    }
+}
