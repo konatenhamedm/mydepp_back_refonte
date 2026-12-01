@@ -138,11 +138,22 @@ class ApiTerrainController extends ApiInterface
     {
         $dossier = $this->getUploadDir(self::UPLOAD_SUBDIR, true);
         foreach ($fichiers as $champ => $file) {
-            $fichier = $this->utils->sauvegardeFichier($dossier, 'terrain_' . uniqid(), $file, self::UPLOAD_SUBDIR);
+            $ancien = $cible->{'get' . ucfirst($champ)}();
+            $fichier = $this->utils->sauvegardeFichier($dossier, 'terrain_' . uniqid(), $file, self::UPLOAD_SUBDIR, $ancien);
             if ($fichier) {
                 $cible->{'set' . ucfirst($champ)}($fichier);
             }
         }
+    }
+
+    private function checkSuperAdminAccess(): ?Response
+    {
+        $user = $this->getUser();
+        if (!$user || !\in_array('ROLE_SUPER_ADMIN', $user->getRoles(), true)) {
+            return $this->json(['code' => 403, 'message' => 'Action réservée au super administrateur.'], Response::HTTP_FORBIDDEN);
+        }
+
+        return null;
     }
 
     private function checkAdminAccess(): ?Response
@@ -231,6 +242,21 @@ class ApiTerrainController extends ApiInterface
             return $denied;
         }
 
+        $data = [];
+        foreach ($repository->findBy([], ['libelle' => 'ASC']) as $c) {
+            $data[] = ['id' => $c->getId(), 'libelle' => mb_strtoupper((string) $c->getLibelle()), 'ville' => $c->getVille()?->getLibelle()];
+        }
+
+        return $this->json(['code' => 200, 'data' => $data]);
+    }
+
+    #[Route('/communes', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function communesAdmin(CommuneRepository $repository): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
         $data = [];
         foreach ($repository->findBy([], ['libelle' => 'ASC']) as $c) {
             $data[] = ['id' => $c->getId(), 'libelle' => mb_strtoupper((string) $c->getLibelle()), 'ville' => $c->getVille()?->getLibelle()];
@@ -497,5 +523,103 @@ class ApiTerrainController extends ApiInterface
         $repository->add($etab, true);
 
         return $this->json(['code' => 200, 'message' => 'Géolocalisation réinitialisée.', 'data' => $this->serializeEtablissement($etab)]);
+    }
+
+    /** Modification d'un relevé « nouvel établissement » (super admin). */
+    #[Route('/etablissements-inconnus/{id}/modifier', methods: ['POST', 'PUT'], requirements: ['id' => '\d+'])]
+    #[OA\Tag(name: 'terrain')]
+    public function modifierInconnu(int $id, Request $request, EtablissementTerrainRepository $repository, CommuneRepository $communeRepository): Response
+    {
+        if ($denied = $this->checkSuperAdminAccess()) {
+            return $denied;
+        }
+        $terrain = $repository->find($id);
+        if (!$terrain) {
+            return $this->json(['code' => 404, 'message' => 'Relevé introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+
+        $nom = $this->majuscules($request->request->get('nom'));
+        $adresse = $this->majuscules($request->request->get('adresse'));
+        $agentNom = $this->majuscules($request->request->get('agentNom'));
+        $whatsapp = trim((string) $request->request->get('whatsapp', ''));
+        $commune = $this->majuscules($request->request->get('commune'));
+        if ($nom === '' || $adresse === '' || $agentNom === '' || $whatsapp === '' || $commune === '') {
+            return $this->json(['code' => 422, 'message' => 'Agent, établissement, commune, adresse et WhatsApp sont obligatoires.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        if (!preg_match('/^\+?[0-9 .\-]{8,20}$/', $whatsapp)) {
+            return $this->json(['code' => 422, 'message' => 'Numéro WhatsApp invalide.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $communeBase = $communeRepository->createQueryBuilder('c')
+            ->where('UPPER(c.libelle) = :l')->setParameter('l', $commune)
+            ->setMaxResults(1)->getQuery()->getOneOrNullResult();
+        if (!$communeBase) {
+            return $this->json(['code' => 422, 'message' => 'Commune inconnue : choisissez-la dans la liste.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $coords = $this->lireCoordonnees($request->request->get('latitude'), $request->request->get('longitude'));
+        if (\is_string($coords)) {
+            return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $fichiers = $this->lirePhotos($request, ['photoFacade' => false, 'photoInterieur1' => false, 'photoInterieur2' => false]);
+        if ($fichiers instanceof Response) {
+            return $fichiers;
+        }
+
+        $terrain->setNom(mb_substr($nom, 0, 255))
+            ->setAdresse(mb_substr($adresse, 0, 500))
+            ->setAgentNom(mb_substr($agentNom, 0, 150))
+            ->setCommune(mb_substr($commune, 0, 100))
+            ->setQuartier($this->texteOuNull($this->majuscules($request->request->get('quartier')), 100))
+            ->setWhatsapp(mb_substr($whatsapp, 0, 50))
+            ->setLatitude((string) $coords[0])
+            ->setLongitude((string) $coords[1])
+            ->setCommentaire($this->texteOuNull($this->majuscules($request->request->get('commentaire')), 2000));
+        $this->enregistrerPhotos($terrain, $fichiers);
+        $terrain->setUpdatedBy($this->getUser());
+        $terrain->setUpdatedAt();
+        $repository->add($terrain, true);
+
+        return $this->json(['code' => 200, 'message' => 'Relevé modifié.', 'data' => $this->serializeTerrain($terrain)]);
+    }
+
+    /** Modification d'une géolocalisation terrain d'un établissement existant (super admin). */
+    #[Route('/geolocalisations/{id}/modifier', methods: ['POST', 'PUT'], requirements: ['id' => '\d+'])]
+    #[OA\Tag(name: 'terrain')]
+    public function modifierGeolocalisation(int $id, Request $request, EtablissementRepository $repository, GeolocalisationTerrainRepository $journalRepository): Response
+    {
+        if ($denied = $this->checkSuperAdminAccess()) {
+            return $denied;
+        }
+        $etab = $repository->find($id);
+        if (!$etab) {
+            return $this->json(['code' => 404, 'message' => 'Établissement introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+        $agentNom = $this->majuscules($request->request->get('agentNom'));
+        if ($agentNom === '') {
+            return $this->json(['code' => 422, 'message' => 'Le nom de l’agent est obligatoire.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $coords = $this->lireCoordonnees($request->request->get('latitude'), $request->request->get('longitude'));
+        if (\is_string($coords)) {
+            return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $fichiers = $this->lirePhotos($request, ['photoFacade' => false, 'photoInterieur1' => false, 'photoInterieur2' => false]);
+        if ($fichiers instanceof Response) {
+            return $fichiers;
+        }
+
+        $etab->setLatitude((string) $coords[0]);
+        $etab->setLongitude((string) $coords[1]);
+        $etab->setPrecisionGeolocalisation('gps_terrain');
+        $etab->setUpdatedBy($this->getUser());
+        $etab->setUpdatedAt();
+        $repository->add($etab, true);
+
+        $journal = $journalRepository->derniersParEtablissement([$id])[$id] ?? (new GeolocalisationTerrain())->setEtablissement($etab);
+        $journal->setAgentNom(mb_substr($agentNom, 0, 150))
+            ->setLatitude((string) $coords[0])
+            ->setLongitude((string) $coords[1]);
+        $this->enregistrerPhotos($journal, $fichiers);
+        $journalRepository->add($journal, true);
+
+        return $this->json(['code' => 200, 'message' => 'Géolocalisation modifiée.', 'data' => $this->serializeEtablissement($etab)]);
     }
 }
