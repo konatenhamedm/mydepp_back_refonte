@@ -146,47 +146,6 @@ class ApiTerrainController extends ApiInterface
         }
     }
 
-    /** Super admin : rôle ROLE_SUPER_ADMIN, ou compte désigné par la variable d'environnement SUPER_ADMIN (e-mail). */
-    private function estSuperAdmin(): bool
-    {
-        $user = $this->getUser();
-        if (!$user) {
-            return false;
-        }
-        if (\in_array('ROLE_SUPER_ADMIN', $user->getRoles(), true) || $user->getTypeUser() === 'SUPER_ADMIN') {
-            return true;
-        }
-        $cible = mb_strtolower(trim((string) $this->superAdmin));
-        if ($cible === '') {
-            return false;
-        }
-
-        return \in_array($cible, array_filter([
-            mb_strtolower((string) $user->getUserIdentifier()),
-            mb_strtolower((string) $user->getEmail()),
-        ]), true);
-    }
-
-    private function checkSuperAdminAccess(): ?Response
-    {
-        if (!$this->estSuperAdmin()) {
-            return $this->json(['code' => 403, 'message' => 'Action réservée au super administrateur.'], Response::HTTP_FORBIDDEN);
-        }
-
-        return null;
-    }
-
-    #[Route('/droits', methods: ['GET'])]
-    #[OA\Tag(name: 'terrain')]
-    public function droits(): Response
-    {
-        if ($denied = $this->checkAdminAccess()) {
-            return $denied;
-        }
-
-        return $this->json(['code' => 200, 'data' => ['superAdmin' => $this->estSuperAdmin()]]);
-    }
-
     private function checkAdminAccess(): ?Response
     {
         $user = $this->getUser();
@@ -556,12 +515,12 @@ class ApiTerrainController extends ApiInterface
         return $this->json(['code' => 200, 'message' => 'Géolocalisation réinitialisée.', 'data' => $this->serializeEtablissement($etab)]);
     }
 
-    /** Modification d'un relevé « nouvel établissement » (super admin). */
+    /** Modification d'un relevé « nouvel établissement » (administrateur). */
     #[Route('/etablissements-inconnus/{id}/modifier', methods: ['POST', 'PUT'], requirements: ['id' => '\d+'])]
     #[OA\Tag(name: 'terrain')]
     public function modifierInconnu(int $id, Request $request, EtablissementTerrainRepository $repository, CommuneRepository $communeRepository): Response
     {
-        if ($denied = $this->checkSuperAdminAccess()) {
+        if ($denied = $this->checkAdminAccess()) {
             return $denied;
         }
         $terrain = $repository->find($id);
@@ -612,12 +571,12 @@ class ApiTerrainController extends ApiInterface
         return $this->json(['code' => 200, 'message' => 'Relevé modifié.', 'data' => $this->serializeTerrain($terrain)]);
     }
 
-    /** Modification d'une géolocalisation terrain d'un établissement existant (super admin). */
+    /** Modification d'une géolocalisation terrain d'un établissement existant (administrateur). */
     #[Route('/geolocalisations/{id}/modifier', methods: ['POST', 'PUT'], requirements: ['id' => '\d+'])]
     #[OA\Tag(name: 'terrain')]
     public function modifierGeolocalisation(int $id, Request $request, EtablissementRepository $repository, GeolocalisationTerrainRepository $journalRepository): Response
     {
-        if ($denied = $this->checkSuperAdminAccess()) {
+        if ($denied = $this->checkAdminAccess()) {
             return $denied;
         }
         $etab = $repository->find($id);
