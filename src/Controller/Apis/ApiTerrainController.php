@@ -8,6 +8,8 @@ use App\Controller\Apis\Config\ApiInterface;
 use App\Entity\Etablissement;
 use App\Entity\EtablissementTerrain;
 use App\Entity\Fichier;
+use App\Entity\GeolocalisationTerrain;
+use App\Repository\GeolocalisationTerrainRepository;
 use App\Service\PlaqueGeolocalisation;
 use App\Repository\CommuneRepository;
 use App\Repository\EtablissementRepository;
@@ -45,23 +47,29 @@ class ApiTerrainController extends ApiInterface
         return hash_hmac('sha256', $payload, (string) $this->getParameter('kernel.secret') . '|terrain|' . $this->passphraseConfiguree());
     }
 
-    private function genererToken(): string
+    private function genererToken(string $agent): string
     {
         $exp = (string) (time() + self::TOKEN_VALIDITE);
+        $a = rtrim(strtr(base64_encode($agent), '+/', '-_'), '=');
 
-        return $exp . '.' . $this->signer($exp);
+        return $exp . '.' . $a . '.' . $this->signer($exp . '.' . $a);
     }
 
-    /** Accès public protégé par jeton, délivré après saisie de la passe-phrase. */
+    /** Accès public protégé par jeton (passe-phrase + nom de l'agent, saisis une seule fois). */
     private function checkAgentAccess(Request $request): ?Response
     {
         $token = (string) $request->headers->get('X-Terrain-Token', '');
-        [$exp, $sig] = array_pad(explode('.', $token, 2), 2, '');
+        [$exp, $a, $sig] = array_pad(explode('.', $token, 3), 3, '');
         if ($this->passphraseConfiguree() === ''
             || !ctype_digit($exp) || (int) $exp < time()
-            || !hash_equals($this->signer($exp), $sig)) {
+            || !hash_equals($this->signer($exp . '.' . $a), $sig)) {
             return $this->json(['code' => 401, 'message' => 'Accès expiré ou non autorisé. Saisissez de nouveau la passe-phrase.'], Response::HTTP_UNAUTHORIZED);
         }
+        $agent = (string) base64_decode(strtr($a, '-_', '+/'), true);
+        if ($agent === '') {
+            return $this->json(['code' => 401, 'message' => 'Agent non identifié. Saisissez de nouveau vos informations.'], Response::HTTP_UNAUTHORIZED);
+        }
+        $request->attributes->set('terrain_agent', $agent);
 
         return null;
     }
@@ -84,6 +92,10 @@ class ApiTerrainController extends ApiInterface
 
         $body = json_decode($request->getContent(), true) ?: [];
         $saisie = trim((string) ($body['passphrase'] ?? ''));
+        $agent = mb_substr($this->majuscules($body['agentNom'] ?? ''), 0, 150);
+        if ($agent === '') {
+            return $this->json(['code' => 422, 'message' => 'Le nom de l’agent est obligatoire.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
         if (!hash_equals(mb_strtolower($attendue), mb_strtolower($saisie))) {
             $item->set($essais + 1);
             $item->expiresAfter(self::FENETRE_SECONDES);
@@ -94,7 +106,43 @@ class ApiTerrainController extends ApiInterface
 
         $cache->deleteItem($item->getKey());
 
-        return $this->json(['code' => 200, 'data' => ['token' => $this->genererToken(), 'expiresIn' => self::TOKEN_VALIDITE]]);
+        return $this->json(['code' => 200, 'data' => ['token' => $this->genererToken($agent), 'agentNom' => $agent, 'expiresIn' => self::TOKEN_VALIDITE]]);
+    }
+
+    /**
+     * @param array<string, bool> $champs nom du champ => obligatoire ?
+     * @return array<string, UploadedFile>|Response
+     */
+    private function lirePhotos(Request $request, array $champs): array|Response
+    {
+        $fichiers = [];
+        foreach ($champs as $champ => $obligatoire) {
+            $file = $request->files->get($champ);
+            if (!$file instanceof UploadedFile) {
+                if ($obligatoire) {
+                    return $this->json(['code' => 422, 'message' => 'La photo de la façade est obligatoire.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+                }
+                continue;
+            }
+            if (!$file->isValid() || $file->getSize() > self::MAX_PHOTO_OCTETS || !\in_array($file->getMimeType(), self::MIMES_PHOTO, true)) {
+                return $this->json(['code' => 422, 'message' => sprintf('Photo invalide (%s) : image de 8 Mo maximum attendue.', $champ)], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+            $fichiers[$champ] = $file;
+        }
+
+        return $fichiers;
+    }
+
+    /** @param array<string, UploadedFile> $fichiers */
+    private function enregistrerPhotos(object $cible, array $fichiers): void
+    {
+        $dossier = $this->getUploadDir(self::UPLOAD_SUBDIR, true);
+        foreach ($fichiers as $champ => $file) {
+            $fichier = $this->utils->sauvegardeFichier($dossier, 'terrain_' . uniqid(), $file, self::UPLOAD_SUBDIR);
+            if ($fichier) {
+                $cible->{'set' . ucfirst($champ)}($fichier);
+            }
+        }
     }
 
     private function checkAdminAccess(): ?Response
@@ -218,7 +266,7 @@ class ApiTerrainController extends ApiInterface
 
     #[Route('/public/etablissements/{id}/geolocaliser', methods: ['POST', 'PUT'], requirements: ['id' => '\d+'])]
     #[OA\Tag(name: 'terrain')]
-    public function geolocaliser(int $id, Request $request, EtablissementRepository $repository): Response
+    public function geolocaliser(int $id, Request $request, EtablissementRepository $repository, GeolocalisationTerrainRepository $journalRepository): Response
     {
         if ($denied = $this->checkAgentAccess($request)) {
             return $denied;
@@ -229,10 +277,13 @@ class ApiTerrainController extends ApiInterface
             return $this->json(['code' => 404, 'message' => 'Établissement introuvable.'], Response::HTTP_NOT_FOUND);
         }
 
-        $body = json_decode($request->getContent(), true) ?: [];
-        $coords = $this->lireCoordonnees($body['latitude'] ?? null, $body['longitude'] ?? null);
+        $coords = $this->lireCoordonnees($request->request->get('latitude'), $request->request->get('longitude'));
         if (\is_string($coords)) {
             return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $fichiers = $this->lirePhotos($request, ['photoFacade' => false, 'photoInterieur1' => false, 'photoInterieur2' => false]);
+        if ($fichiers instanceof Response) {
+            return $fichiers;
         }
 
         $etab->setLatitude((string) $coords[0]);
@@ -240,6 +291,15 @@ class ApiTerrainController extends ApiInterface
         $etab->setPrecisionGeolocalisation('gps_terrain');
         $etab->setUpdatedAt();
         $repository->add($etab, true);
+
+        $journal = (new GeolocalisationTerrain())
+            ->setEtablissement($etab)
+            ->setAgentNom((string) $request->attributes->get('terrain_agent'))
+            ->setLatitude((string) $coords[0])
+            ->setLongitude((string) $coords[1])
+            ->setPrecisionMetres(is_numeric($request->request->get('precisionMetres')) ? (float) $request->request->get('precisionMetres') : null);
+        $this->enregistrerPhotos($journal, $fichiers);
+        $journalRepository->add($journal, true);
 
         return $this->json([
             'code' => 200,
@@ -262,7 +322,7 @@ class ApiTerrainController extends ApiInterface
 
         $nom = $this->majuscules($request->request->get('nom'));
         $adresse = $this->majuscules($request->request->get('adresse'));
-        $agentNom = $this->majuscules($request->request->get('agentNom'));
+        $agentNom = (string) $request->attributes->get('terrain_agent', '');
         $whatsapp = trim((string) $request->request->get('whatsapp', ''));
         if ($agentNom === '' || $nom === '' || $adresse === '' || $whatsapp === '') {
             return $this->json(['code' => 422, 'message' => 'Le nom de l’agent, le nom de l’établissement, l’adresse et le numéro WhatsApp sont obligatoires.'], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -286,19 +346,9 @@ class ApiTerrainController extends ApiInterface
             return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        $fichiers = [];
-        foreach (['photoFacade' => true, 'photoInterieur1' => false, 'photoInterieur2' => false] as $champ => $obligatoire) {
-            $file = $request->files->get($champ);
-            if (!$file instanceof UploadedFile) {
-                if ($obligatoire) {
-                    return $this->json(['code' => 422, 'message' => 'La photo de la façade est obligatoire.'], Response::HTTP_UNPROCESSABLE_ENTITY);
-                }
-                continue;
-            }
-            if (!$file->isValid() || $file->getSize() > self::MAX_PHOTO_OCTETS || !\in_array($file->getMimeType(), self::MIMES_PHOTO, true)) {
-                return $this->json(['code' => 422, 'message' => sprintf('Photo invalide (%s) : image de 8 Mo maximum attendue.', $champ)], Response::HTTP_UNPROCESSABLE_ENTITY);
-            }
-            $fichiers[$champ] = $file;
+        $fichiers = $this->lirePhotos($request, ['photoFacade' => true, 'photoInterieur1' => false, 'photoInterieur2' => false]);
+        if ($fichiers instanceof Response) {
+            return $fichiers;
         }
 
         $terrain = (new EtablissementTerrain())
@@ -313,13 +363,7 @@ class ApiTerrainController extends ApiInterface
             ->setAgentNom(mb_substr($agentNom, 0, 150))
             ->setCommentaire($this->texteOuNull($this->majuscules($request->request->get('commentaire')), 2000));
 
-        $dossier = $this->getUploadDir(self::UPLOAD_SUBDIR, true);
-        foreach ($fichiers as $champ => $file) {
-            $fichier = $this->utils->sauvegardeFichier($dossier, 'terrain_' . uniqid(), $file, self::UPLOAD_SUBDIR);
-            if ($fichier) {
-                $terrain->{'set' . ucfirst($champ)}($fichier);
-            }
-        }
+        $this->enregistrerPhotos($terrain, $fichiers);
 
         $repository->add($terrain, true);
 
@@ -391,7 +435,7 @@ class ApiTerrainController extends ApiInterface
     /** Établissements officiels dont la position a été relevée sur le terrain (à contrôler / réinitialiser). */
     #[Route('/geolocalisations', methods: ['GET'])]
     #[OA\Tag(name: 'terrain')]
-    public function listerGeolocalisations(EtablissementRepository $repository): Response
+    public function listerGeolocalisations(EtablissementRepository $repository, GeolocalisationTerrainRepository $journalRepository): Response
     {
         if ($denied = $this->checkAdminAccess()) {
             return $denied;
@@ -404,11 +448,22 @@ class ApiTerrainController extends ApiInterface
             ->setMaxResults(500)
             ->getQuery()->getResult();
 
+        $derniers = $journalRepository->derniersParEtablissement(array_map(fn (Etablissement $e) => (int) $e->getId(), $etabs));
+
         return $this->json([
             'code' => 200,
-            'data' => array_map(fn (Etablissement $e) => $this->serializeEtablissement($e) + [
-                'updatedAt' => $e->getUpdatedAt()?->format(\DateTimeInterface::ATOM),
-            ], $etabs),
+            'data' => array_map(function (Etablissement $e) use ($derniers) {
+                $g = $derniers[$e->getId()] ?? null;
+
+                return $this->serializeEtablissement($e) + [
+                    'updatedAt' => $e->getUpdatedAt()?->format(\DateTimeInterface::ATOM),
+                    'agentNom' => $g?->getAgentNom(),
+                    'precisionMetres' => $g?->getPrecisionMetres(),
+                    'photoFacade' => $this->urlFichier($g?->getPhotoFacade()),
+                    'photoInterieur1' => $this->urlFichier($g?->getPhotoInterieur1()),
+                    'photoInterieur2' => $this->urlFichier($g?->getPhotoInterieur2()),
+                ];
+            }, $etabs),
         ]);
     }
 
