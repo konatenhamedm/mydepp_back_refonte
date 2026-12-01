@@ -146,14 +146,45 @@ class ApiTerrainController extends ApiInterface
         }
     }
 
-    private function checkSuperAdminAccess(): ?Response
+    /** Super admin : rôle ROLE_SUPER_ADMIN, ou compte désigné par la variable d'environnement SUPER_ADMIN (e-mail). */
+    private function estSuperAdmin(): bool
     {
         $user = $this->getUser();
-        if (!$user || !\in_array('ROLE_SUPER_ADMIN', $user->getRoles(), true)) {
+        if (!$user) {
+            return false;
+        }
+        if (\in_array('ROLE_SUPER_ADMIN', $user->getRoles(), true) || $user->getTypeUser() === 'SUPER_ADMIN') {
+            return true;
+        }
+        $cible = mb_strtolower(trim((string) $this->superAdmin));
+        if ($cible === '') {
+            return false;
+        }
+
+        return \in_array($cible, array_filter([
+            mb_strtolower((string) $user->getUserIdentifier()),
+            mb_strtolower((string) $user->getEmail()),
+        ]), true);
+    }
+
+    private function checkSuperAdminAccess(): ?Response
+    {
+        if (!$this->estSuperAdmin()) {
             return $this->json(['code' => 403, 'message' => 'Action réservée au super administrateur.'], Response::HTTP_FORBIDDEN);
         }
 
         return null;
+    }
+
+    #[Route('/droits', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function droits(): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
+
+        return $this->json(['code' => 200, 'data' => ['superAdmin' => $this->estSuperAdmin()]]);
     }
 
     private function checkAdminAccess(): ?Response
