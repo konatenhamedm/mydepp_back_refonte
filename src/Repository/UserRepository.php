@@ -211,6 +211,38 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
             ->getResult();
     }
 
+    /**
+     * Utilisateurs externes (non admin) : requête paginable côté SQL, recherche sur
+     * e-mail, type, nom, prénoms et dénomination (pas de chargement de toute la table).
+     */
+    public function queryUserExterne(?string $search = null): \Doctrine\ORM\QueryBuilder
+    {
+        $qb = $this->createQueryBuilder('u')
+            ->leftJoin('u.personne', 'p')
+            ->addSelect('p')
+            ->leftJoin(\App\Entity\Professionnel::class, 'pro', 'WITH', 'pro.id = p.id')
+            ->leftJoin(\App\Entity\Etablissement::class, 'etab', 'WITH', 'etab.id = p.id')
+            ->andWhere('u.roles NOT LIKE :role')
+            ->andWhere('u.deleteAt IS NULL')
+            ->setParameter('role', '%"ROLE_ADMIN"%')
+            ->orderBy('u.id', 'ASC');
+
+        $search = trim((string) $search);
+        if ($search !== '') {
+            $qb->andWhere($qb->expr()->orX(
+                'u.email LIKE :q',
+                'u.typeUser LIKE :q',
+                'pro.nom LIKE :q',
+                'pro.prenoms LIKE :q',
+                'etab.nom LIKE :q',
+                'etab.prenoms LIKE :q',
+                'etab.denomination LIKE :q'
+            ))->setParameter('q', '%' . addcslashes($search, '%_\\') . '%');
+        }
+
+        return $qb;
+    }
+
     public function getAllProfessionnelImputation($imputation)
     {
 
