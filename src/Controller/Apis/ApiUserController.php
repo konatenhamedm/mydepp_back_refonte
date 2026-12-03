@@ -209,7 +209,7 @@ class ApiUserController extends ApiInterface
     )]
     #[OA\Tag(name: 'user')]
     // 
-    public function indexUserExterne(UserRepository $userRepository): Response
+    public function indexUserExterne(UserRepository $userRepository, \Psr\Log\LoggerInterface $logger): Response
     {
         try {
 
@@ -217,7 +217,9 @@ class ApiUserController extends ApiInterface
             $users = $userRepository->getUserByRoleExterne();
 
             $response = $this->responseData($users, 'group_user', ['Content-Type' => 'application/json']);
-        } catch (\Exception $exception) {
+        } catch (\Throwable $exception) {
+            // Ne plus masquer l'erreur : sans trace, une liste vide ne permet pas de diagnostiquer (colonne manquante, sérialisation...).
+            $logger->error('Liste des utilisateurs externes impossible : ' . $exception->getMessage(), ['exception' => $exception]);
             $this->setMessage("");
             $response = $this->response('[]');
         }
