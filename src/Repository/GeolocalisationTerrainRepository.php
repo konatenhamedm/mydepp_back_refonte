@@ -51,4 +51,33 @@ class GeolocalisationTerrainRepository extends ServiceEntityRepository
 
         return $out;
     }
+
+    /**
+     * Points de la carte des missions : dernier relevé de chaque établissement pour chaque type de mission.
+     *
+     * @return list<array{etablissementId: int, denomination: ?string, code: ?string, commune: ?string, quartier: ?string,
+     *     adresse: ?string, latitude: string, longitude: string, typeTerrain: ?string, agentNom: string,
+     *     createdAt: \DateTimeInterface, photoPath: ?string, photoAlt: ?string}>
+     */
+    public function pointsCarte(): array
+    {
+        $lignes = $this->createQueryBuilder('g')
+            ->select(
+                'IDENTITY(g.etablissement) AS etablissementId',
+                'e.denomination', 'e.code', 'e.commune', 'e.quartier', 'e.adresse',
+                'g.latitude', 'g.longitude', 'g.typeTerrain', 'g.agentNom', 'g.createdAt',
+                'f.path AS photoPath', 'f.alt AS photoAlt'
+            )
+            ->join('g.etablissement', 'e')
+            ->leftJoin('g.photoFacade', 'f')
+            ->orderBy('g.id', 'DESC')
+            ->getQuery()->getArrayResult();
+
+        $out = [];
+        foreach ($lignes as $l) {
+            $out[$l['etablissementId'] . '|' . ($l['typeTerrain'] ?? '')] ??= $l;
+        }
+
+        return array_values($out);
+    }
 }

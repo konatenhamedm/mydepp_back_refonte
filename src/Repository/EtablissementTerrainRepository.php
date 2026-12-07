@@ -37,11 +37,16 @@ class EtablissementTerrainRepository extends ServiceEntityRepository
     /**
      * @return list<EtablissementTerrain>
      */
-    public function findByStatut(?string $statut = null): array
+    public function findByStatut(?string $statut = null, ?string $typeTerrain = null): array
     {
         $qb = $this->createQueryBuilder('t')->orderBy('t.id', 'DESC');
         if ($statut) {
             $qb->andWhere('t.statut = :s')->setParameter('s', $statut);
+        }
+        if ($typeTerrain === 'NON_RENSEIGNE') {
+            $qb->andWhere('t.typeTerrain IS NULL');
+        } elseif ($typeTerrain) {
+            $qb->andWhere('t.typeTerrain = :type')->setParameter('type', $typeTerrain);
         }
 
         return $qb->getQuery()->getResult();

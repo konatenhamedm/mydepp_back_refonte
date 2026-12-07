@@ -394,11 +394,16 @@ class ApiStatistiqueController extends ApiInterface
                 'data' => $result,
                 'errors' => []
             ]);
-        } catch (\Exception $exception) {
+        } catch (\Throwable $exception) {
+            // Avant : réponse 200 sans « data » (page vide sans erreur) et trace exposée au navigateur.
+            error_log('[statistique/generale] ' . $exception->getMessage());
+
             return $this->json([
-                'message' => $exception->getMessage(),
-                'trace' => $exception->getTraceAsString()
-            ]);
+                'code' => 500,
+                'message' => 'Impossible de calculer les statistiques générales.',
+                'data' => null,
+                'errors' => [],
+            ], Response::HTTP_INTERNAL_SERVER_ERROR);
         }
     }
 
