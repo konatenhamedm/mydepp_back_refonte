@@ -209,15 +209,29 @@ class ApiUserController extends ApiInterface
     )]
     #[OA\Tag(name: 'user')]
     // 
-    public function indexUserExterne(UserRepository $userRepository): Response
+    public function indexUserExterne(Request $request, UserRepository $userRepository, \Psr\Log\LoggerInterface $logger): Response
     {
         try {
+            $qb = $userRepository->queryUserExterne($request->query->get('search'));
 
+            // Pagination SQL (LIMIT/OFFSET) : seule la page demandée est chargée et sérialisée.
+            if ($request->query->get('with_pagination') === 'true') {
+                $page = max(1, (int) $request->query->get('page', 1));
+                $limit = min(100, max(1, (int) $request->query->get('limit', 10)));
+                $data = $this->paginationService->paginate($qb, $page, $limit);
+            } else {
+                $data = $qb->getQuery()->getResult();
+            }
 
-            $users = $userRepository->getUserByRoleExterne();
-
-            $response = $this->responseData($users, 'group_user', ['Content-Type' => 'application/json']);
-        } catch (\Exception $exception) {
+            $response = $this->responseData(
+                $data,
+                'group_user',
+                ['Content-Type' => 'application/json'],
+                $data instanceof \Knp\Component\Pager\Pagination\PaginationInterface
+            );
+        } catch (\Throwable $exception) {
+            // Ne plus masquer l'erreur : sans trace, une liste vide ne permet pas de diagnostiquer (colonne manquante, sérialisation...).
+            $logger->error('Liste des utilisateurs externes impossible : ' . $exception->getMessage(), ['exception' => $exception]);
             $this->setMessage("");
             $response = $this->response('[]');
         }

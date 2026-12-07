@@ -48,6 +48,7 @@ security:
             - { path: ^/api/reunion/public, roles: PUBLIC_ACCESS }
             - { path: ^/api/presence/public, roles: PUBLIC_ACCESS }
             - { path: ^/api/plaque-immatriculation/public, roles: PUBLIC_ACCESS }
+            - { path: ^/api/terrain/public, roles: PUBLIC_ACCESS }
             - { path: ^/login, roles: PUBLIC_ACCESS }
             - { path: ^/$, roles: PUBLIC_ACCESS }  
             - { path: ^/public/, roles: PUBLIC_ACCESS }

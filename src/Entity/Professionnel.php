@@ -216,6 +216,34 @@ class Professionnel extends Entite
     #[ORM\Column(length: 50, nullable: true)]
     private ?string $etatOld = null;
 
+    #[ORM\Column(type: Types::DATETIME_MUTABLE, nullable: true)]
+    #[Group(["group_pro"])]
+    private ?\DateTimeInterface $emailRetraitEnvoyeAt = null;
+
+    #[ORM\Column(nullable: true)]
+    #[Group(["group_pro"])]
+    private ?int $nbRelancesRetrait = 0;
+
+    #[ORM\Column(length: 255, nullable: true)]
+    #[Group(["group_pro"])]
+    private ?string $dernierModeleRetrait = null;
+
+    #[ORM\Column(nullable: true)]
+    #[Group(["group_pro"])]
+    private ?bool $carteRetiree = false;
+
+    #[ORM\Column(type: Types::DATETIME_MUTABLE, nullable: true)]
+    #[Group(["group_pro"])]
+    private ?\DateTimeInterface $carteRetireeAt = null;
+
+    #[ORM\Column(length: 255, nullable: true)]
+    #[Group(["group_pro"])]
+    private ?string $carteRetireePar = null;
+
+    #[ORM\Column(length: 255, nullable: true)]
+    #[Group(["group_pro"])]
+    private ?string $retraitObservation = null;
+
     public function getEtatOld(): ?string
     {
         return $this->etatOld;
@@ -788,6 +816,90 @@ class Professionnel extends Entite
     public function setLieuNaissance(?string $lieuNaissance): static
     {
         $this->lieuNaissance = $lieuNaissance;
+
+        return $this;
+    }
+
+    public function getEmailRetraitEnvoyeAt(): ?\DateTimeInterface
+    {
+        return $this->emailRetraitEnvoyeAt;
+    }
+
+    public function setEmailRetraitEnvoyeAt(?\DateTimeInterface $emailRetraitEnvoyeAt): static
+    {
+        $this->emailRetraitEnvoyeAt = $emailRetraitEnvoyeAt;
+
+        return $this;
+    }
+
+    public function getNbRelancesRetrait(): ?int
+    {
+        return $this->nbRelancesRetrait;
+    }
+
+    public function setNbRelancesRetrait(?int $nbRelancesRetrait): static
+    {
+        $this->nbRelancesRetrait = $nbRelancesRetrait;
+
+        return $this;
+    }
+
+    public function getDernierModeleRetrait(): ?string
+    {
+        return $this->dernierModeleRetrait;
+    }
+
+    public function setDernierModeleRetrait(?string $dernierModeleRetrait): static
+    {
+        $this->dernierModeleRetrait = $dernierModeleRetrait;
+
+        return $this;
+    }
+
+    public function isCarteRetiree(): ?bool
+    {
+        return $this->carteRetiree;
+    }
+
+    public function setCarteRetiree(?bool $carteRetiree): static
+    {
+        $this->carteRetiree = $carteRetiree;
+
+        return $this;
+    }
+
+    public function getCarteRetireeAt(): ?\DateTimeInterface
+    {
+        return $this->carteRetireeAt;
+    }
+
+    public function setCarteRetireeAt(?\DateTimeInterface $carteRetireeAt): static
+    {
+        $this->carteRetireeAt = $carteRetireeAt;
+
+        return $this;
+    }
+
+    public function getCarteRetireePar(): ?string
+    {
+        return $this->carteRetireePar;
+    }
+
+    public function setCarteRetireePar(?string $carteRetireePar): static
+    {
+        $this->carteRetireePar = $carteRetireePar;
+
+        return $this;
+    }
+
+    public function getRetraitObservation(): ?string
+    {
+        return $this->retraitObservation;
+    }
+
+    public function setRetraitObservation(?string $retraitObservation): static
+    {
+        $this->retraitObservation = $retraitObservation;
 
         return $this;
     }

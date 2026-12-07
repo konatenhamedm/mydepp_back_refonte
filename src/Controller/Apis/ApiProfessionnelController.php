@@ -2030,6 +2030,605 @@ Situation professionnelle * */
         }
     }
 
+    /**
+     * Liste paginée des professionnels pour le retrait des cartes.
+     * Un professionnel est "à jour" lorsque l'année en cours figure dans son numéro
+     * d'identification (ex : MS2026OPTLO0198.0787 en 2026).
+     * Tous les filtres avancés sont appliqués côté serveur en DQL.
+     */
+    #[Route('/cartes/filtres', methods: ['GET'])]
+    #[OA\Tag(name: 'professionnel')]
+    public function filtresCartes(
+        ProfessionRepository $professionRepository,
+        RegionRepository $regionRepository,
+        DistrictRepository $districtRepository,
+        VilleRepository $villeRepository,
+        CommuneRepository $communeRepository,
+        CiviliteRepository $civiliteRepository,
+        ProfessionnelRepository $professionnelRepository
+    ): Response {
+        try {
+            $professions = array_map(
+                static fn ($item) => ['id' => $item->getId(), 'libelle' => $item->getLibelle()],
+                $professionRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $regions = array_map(
+                static fn ($item) => ['id' => $item->getId(), 'libelle' => $item->getLibelle()],
+                $regionRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $districts = array_map(
+                static fn ($item) => [
+                    'id' => $item->getId(),
+                    'libelle' => $item->getLibelle(),
+                    'regionId' => $item->getRegion()?->getId(),
+                ],
+                $districtRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $villes = array_map(
+                static fn ($item) => [
+                    'id' => $item->getId(),
+                    'libelle' => $item->getLibelle(),
+                    'districtId' => $item->getDistrict()?->getId(),
+                ],
+                $villeRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $communes = array_map(
+                static fn ($item) => [
+                    'id' => $item->getId(),
+                    'libelle' => $item->getLibelle(),
+                    'villeId' => $item->getVille()?->getId(),
+                ],
+                $communeRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $civilites = array_map(
+                static fn ($item) => ['id' => $item->getId(), 'libelle' => $item->getLibelle()],
+                $civiliteRepository->findBy([], ['libelle' => 'ASC'])
+            );
+
+            $rawAnnees = $professionnelRepository->createQueryBuilder('p')
+                ->select('DISTINCT SUBSTRING(p.code, 3, 4) AS annee')
+                ->where("p.code LIKE 'MS20%'")
+                ->orderBy('annee', 'DESC')
+                ->getQuery()
+                ->getScalarResult();
+
+            $anneesCode = [];
+            foreach ($rawAnnees as $r) {
+                $val = trim((string) ($r['annee'] ?? ''));
+                if (preg_match('/^\d{4}$/', $val)) {
+                    $anneesCode[] = $val;
+                }
+            }
+
+            $rawModeles = $professionnelRepository->createQueryBuilder('p')
+                ->select('DISTINCT p.dernierModeleRetrait AS modele')
+                ->where('p.dernierModeleRetrait IS NOT NULL')
+                ->andWhere("p.dernierModeleRetrait <> ''")
+                ->orderBy('p.dernierModeleRetrait', 'ASC')
+                ->getQuery()
+                ->getScalarResult();
+
+            $modelesEnvoyes = array_values(array_filter(array_map(
+                static fn ($r) => trim((string) ($r['modele'] ?? '')),
+                $rawModeles
+            )));
+
+            return $this->json([
+                'code' => 200,
+                'data' => [
+                    'professions'    => $professions,
+                    'regions'        => $regions,
+                    'districts'      => $districts,
+                    'villes'         => $villes,
+                    'communes'       => $communes,
+                    'civilites'      => $civilites,
+                    'anneesCode'     => $anneesCode,
+                    'modelesEnvoyes' => $modelesEnvoyes,
+                ],
+            ]);
+        } catch (\Exception $e) {
+            return $this->json(['code' => 500, 'message' => $e->getMessage(), 'data' => []], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    #[Route('/cartes/liste', methods: ['GET'])]
+    #[OA\Tag(name: 'professionnel')]
+    public function listeCartes(Request $request, ProfessionnelRepository $professionnelRepository, UserRepository $userRepository): Response
+    {
+        try {
+            $rawEtat = (string) $request->query->get('etat', 'a_jour');
+            $etat = \in_array($rawEtat, ['a_jour', 'non_a_jour', 'emails_envoyes'], true) ? $rawEtat : 'a_jour';
+            $statutRetrait = (string) $request->query->get('statut_retrait', 'tous');
+            if (!\in_array($statutRetrait, ['tous', 'non_retiree', 'retiree'], true)) {
+                $statutRetrait = 'tous';
+            }
+
+            $page   = max(1, (int) $request->query->get('page', 1));
+            $limit  = min(100, max(1, (int) $request->query->get('limit', 10)));
+            $search = trim((string) $request->query->get('search', ''));
+            $annee  = (new \DateTime())->format('Y');
+
+            // Filtres avancés côté serveur
+            $professionId     = (int) $request->query->get('profession_id', 0);
+            $regionId         = (int) $request->query->get('region_id', 0);
+            $districtId       = (int) $request->query->get('district_id', 0);
+            $villeId          = (int) $request->query->get('ville_id', 0);
+            $communeId        = (int) $request->query->get('commune_id', 0);
+            $civiliteId       = (int) $request->query->get('civilite_id', 0);
+            $anneeCode        = trim((string) $request->query->get('annee_code', ''));
+            $etatNotification = trim((string) $request->query->get('etat_notification', ''));
+            $modeleEnvoye     = trim((string) $request->query->get('modele_envoye', ''));
+            $dateEnvoiDebut   = trim((string) $request->query->get('date_envoi_debut', ''));
+            $dateEnvoiFin     = trim((string) $request->query->get('date_envoi_fin', ''));
+            $dateRetraitDebut = trim((string) $request->query->get('date_retrait_debut', ''));
+            $dateRetraitFin   = trim((string) $request->query->get('date_retrait_fin', ''));
+            $tri              = trim((string) $request->query->get('tri', 'recent'));
+
+            $parseDateBound = static function (string $val, bool $endOfDay): ?\DateTime {
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $val)) {
+                    return null;
+                }
+                try {
+                    return new \DateTime($val . ($endOfDay ? ' 23:59:59' : ' 00:00:00'));
+                } catch (\Exception) {
+                    return null;
+                }
+            };
+
+            $dtEnvoiDebut   = $parseDateBound($dateEnvoiDebut, false);
+            $dtEnvoiFin     = $parseDateBound($dateEnvoiFin, true);
+            $dtRetraitDebut = $parseDateBound($dateRetraitDebut, false);
+            $dtRetraitFin   = $parseDateBound($dateRetraitFin, true);
+
+            $build = function (string $mode, string $subRetrait = 'tous', bool $applyRetraitOnOtherTabs = false) use (
+                $professionnelRepository,
+                $annee,
+                $search,
+                $professionId,
+                $regionId,
+                $districtId,
+                $villeId,
+                $communeId,
+                $civiliteId,
+                $anneeCode,
+                $etatNotification,
+                $modeleEnvoye,
+                $dtEnvoiDebut,
+                $dtEnvoiFin,
+                $dtRetraitDebut,
+                $dtRetraitFin,
+                $tri
+            ) {
+                $qb = $professionnelRepository->createQueryBuilder('p');
+
+                if ($mode === 'emails_envoyes') {
+                    $qb->andWhere('p.emailRetraitEnvoyeAt IS NOT NULL');
+
+                    if ($subRetrait === 'non_retiree') {
+                        $qb->andWhere('(p.carteRetiree IS NULL OR p.carteRetiree = false)');
+                    } elseif ($subRetrait === 'retiree') {
+                        $qb->andWhere('p.carteRetiree = true');
+                    }
+                } else {
+                    $qb->andWhere('p.code IS NOT NULL')
+                        ->andWhere("p.code <> ''")
+                        ->andWhere('p.status NOT IN (:exclus)')
+                        ->setParameter('exclus', ['attente', 'rejete', 'refuse', 'accepte']);
+
+                    // À jour : année du numéro (MSaaaa…) >= année en cours.
+                    if ($mode === 'a_jour') {
+                        $qb->andWhere("p.code LIKE 'MS%' AND SUBSTRING(p.code, 3, 4) >= :annee");
+                    } else {
+                        $qb->andWhere("(p.code NOT LIKE 'MS%' OR SUBSTRING(p.code, 3, 4) < :annee)");
+                    }
+                    $qb->setParameter('annee', $annee);
+
+                    if ($applyRetraitOnOtherTabs) {
+                        if ($subRetrait === 'non_retiree') {
+                            $qb->andWhere('(p.carteRetiree IS NULL OR p.carteRetiree = false)');
+                        } elseif ($subRetrait === 'retiree') {
+                            $qb->andWhere('p.carteRetiree = true');
+                        }
+                    }
+                }
+
+                // Recherche globale texte
+                if ($search !== '') {
+                    $qb->andWhere(
+                        "(p.nom LIKE :s OR p.prenoms LIKE :s OR CONCAT(COALESCE(p.nom, ''), ' ', COALESCE(p.prenoms, '')) LIKE :s OR p.code LIKE :s OR p.email LIKE :s OR p.number LIKE :s OR p.lieuExercicePro LIKE :s OR p.organisationNom LIKE :s)"
+                    )->setParameter('s', '%' . $search . '%');
+                }
+
+                // Critères avancés serveur
+                if ($professionId > 0) {
+                    $qb->andWhere('IDENTITY(p.profession) = :professionId')
+                        ->setParameter('professionId', $professionId);
+                }
+                if ($regionId > 0) {
+                    $qb->andWhere('IDENTITY(p.region) = :regionId')
+                        ->setParameter('regionId', $regionId);
+                }
+                if ($districtId > 0) {
+                    $qb->andWhere('IDENTITY(p.district) = :districtId')
+                        ->setParameter('districtId', $districtId);
+                }
+                if ($villeId > 0) {
+                    $qb->andWhere('IDENTITY(p.ville) = :villeId')
+                        ->setParameter('villeId', $villeId);
+                }
+                if ($communeId > 0) {
+                    $qb->andWhere('IDENTITY(p.commune) = :communeId')
+                        ->setParameter('communeId', $communeId);
+                }
+                if ($civiliteId > 0) {
+                    $qb->andWhere('IDENTITY(p.civilite) = :civiliteId')
+                        ->setParameter('civiliteId', $civiliteId);
+                }
+                if ($anneeCode !== '' && preg_match('/^\d{4}$/', $anneeCode)) {
+                    $qb->andWhere('p.code LIKE :anneeCodePrefix')
+                        ->setParameter('anneeCodePrefix', 'MS' . $anneeCode . '%');
+                }
+                if ($mode !== 'emails_envoyes') {
+                    if ($etatNotification === 'notifie') {
+                        $qb->andWhere('p.emailRetraitEnvoyeAt IS NOT NULL');
+                    } elseif ($etatNotification === 'non_notifie') {
+                        $qb->andWhere('p.emailRetraitEnvoyeAt IS NULL');
+                    }
+                }
+                if ($modeleEnvoye !== '') {
+                    $qb->andWhere('p.dernierModeleRetrait = :modeleEnvoye')
+                        ->setParameter('modeleEnvoye', $modeleEnvoye);
+                }
+                if ($dtEnvoiDebut !== null) {
+                    $qb->andWhere('p.emailRetraitEnvoyeAt >= :dtEnvoiDebut')
+                        ->setParameter('dtEnvoiDebut', $dtEnvoiDebut);
+                }
+                if ($dtEnvoiFin !== null) {
+                    $qb->andWhere('p.emailRetraitEnvoyeAt <= :dtEnvoiFin')
+                        ->setParameter('dtEnvoiFin', $dtEnvoiFin);
+                }
+                if ($dtRetraitDebut !== null) {
+                    $qb->andWhere('p.carteRetireeAt >= :dtRetraitDebut')
+                        ->setParameter('dtRetraitDebut', $dtRetraitDebut);
+                }
+                if ($dtRetraitFin !== null) {
+                    $qb->andWhere('p.carteRetireeAt <= :dtRetraitFin')
+                        ->setParameter('dtRetraitFin', $dtRetraitFin);
+                }
+
+                // Tri côté serveur
+                switch ($tri) {
+                    case 'nom_asc':
+                        $qb->orderBy('p.nom', 'ASC')->addOrderBy('p.prenoms', 'ASC');
+                        break;
+                    case 'nom_desc':
+                        $qb->orderBy('p.nom', 'DESC')->addOrderBy('p.prenoms', 'DESC');
+                        break;
+                    case 'envoi_desc':
+                        $qb->orderBy('p.emailRetraitEnvoyeAt', 'DESC')->addOrderBy('p.id', 'DESC');
+                        break;
+                    case 'retrait_desc':
+                        $qb->orderBy('p.carteRetireeAt', 'DESC')->addOrderBy('p.id', 'DESC');
+                        break;
+                    case 'code_asc':
+                        $qb->orderBy('p.code', 'ASC');
+                        break;
+                    case 'recent':
+                    default:
+                        if ($mode === 'emails_envoyes') {
+                            $qb->orderBy('p.emailRetraitEnvoyeAt', 'DESC')->addOrderBy('p.id', 'DESC');
+                        } else {
+                            $qb->orderBy('p.id', 'DESC');
+                        }
+                        break;
+                }
+
+                return $qb;
+            };
+
+            $count = static fn (string $mode, string $subRetrait = 'tous', bool $applyRetraitOnOtherTabs = false) => (int) (clone $build($mode, $subRetrait, $applyRetraitOnOtherTabs))
+                ->select('COUNT(p.id)')
+                ->resetDQLPart('orderBy')
+                ->getQuery()
+                ->getSingleScalarResult();
+
+            $total = $count($etat, $statutRetrait, true);
+
+            $rows = $build($etat, $statutRetrait, true)
+                ->setFirstResult(($page - 1) * $limit)
+                ->setMaxResults($limit)
+                ->getQuery()
+                ->getResult();
+
+            $items = array_map(function ($p) use ($userRepository) {
+                $user = $userRepository->findOneBy(['personne' => $p->getId()]);
+
+                return [
+                    'id'    => $user?->getId(),
+                    'email' => $user?->getEmail() ?: $p->getEmail(),
+                    'personne' => [
+                        'id'                   => $p->getId(),
+                        'nom'                  => $p->getNom(),
+                        'prenoms'              => $p->getPrenoms(),
+                        'code'                 => $p->getCode(),
+                        'number'               => $p->getNumber(),
+                        'status'               => $p->getStatus(),
+                        'profession'           => ['libelle' => $p->getProfession()?->getLibelle()],
+                        'region'               => $p->getRegion()?->getLibelle(),
+                        'ville'                => $p->getVille()?->getLibelle(),
+                        'commune'              => $p->getCommune()?->getLibelle(),
+                        'emailRetraitEnvoyeAt' => $p->getEmailRetraitEnvoyeAt()?->format(\DateTimeInterface::ATOM),
+                        'nbRelancesRetrait'    => $p->getNbRelancesRetrait() ?? 0,
+                        'dernierModeleRetrait' => $p->getDernierModeleRetrait(),
+                        'carteRetiree'         => (bool) $p->isCarteRetiree(),
+                        'carteRetireeAt'       => $p->getCarteRetireeAt()?->format(\DateTimeInterface::ATOM),
+                        'carteRetireePar'      => $p->getCarteRetireePar(),
+                        'retraitObservation'   => $p->getRetraitObservation(),
+                    ],
+                ];
+            }, $rows);
+
+            return $this->json([
+                'code'       => 200,
+                'data'       => $items,
+                'pagination' => ['currentPage' => $page, 'totalItems' => $total, 'itemsPerPage' => $limit],
+                'tabCounts'  => [
+                    'a_jour'             => $count('a_jour', $statutRetrait, true),
+                    'non_a_jour'         => $count('non_a_jour', $statutRetrait, true),
+                    'emails_envoyes'     => $count('emails_envoyes', 'tous'),
+                    'en_attente_retrait' => $count('emails_envoyes', 'non_retiree'),
+                    'cartes_retirees'    => $count('emails_envoyes', 'retiree'),
+                ],
+                'annee'      => (int) (new \DateTime())->format('Y'),
+            ]);
+        } catch (\Exception $e) {
+            return $this->json(['code' => 500, 'message' => $e->getMessage(), 'data' => []], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * Enregistre qu'un ou plusieurs professionnels sont venus retirer leur carte (ou annule en cas d'erreur).
+     * Body : { "ids": [personneId, ...], "retiree": true|false, "observation": "..." }
+     */
+    #[Route('/cartes/marquer-retrait', methods: ['POST', 'PUT'])]
+    #[OA\Tag(name: 'professionnel')]
+    public function marquerRetraitCarte(Request $request, ProfessionnelRepository $professionnelRepository): Response
+    {
+        $admin = $this->getUser();
+        if (!$admin || \in_array($admin->getTypeUser(), ['PROFESSIONNEL', 'ETABLISSEMENT'], true)) {
+            return $this->json(['code' => 403, 'message' => 'Action non autorisée.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $data = json_decode($request->getContent(), true) ?? [];
+        $ids = array_values(array_unique(array_filter((array) ($data['ids'] ?? []), 'is_numeric')));
+        $retiree = array_key_exists('retiree', $data) ? (bool) $data['retiree'] : true;
+        $observation = trim((string) ($data['observation'] ?? ''));
+
+        if ($ids === []) {
+            return $this->json(['code' => 400, 'message' => 'Aucun professionnel sélectionné.'], Response::HTTP_BAD_REQUEST);
+        }
+
+        $now = new \DateTime();
+        $agentIdentifier = $admin->getUserIdentifier();
+        $updated = 0;
+
+        foreach ($ids as $id) {
+            $pro = $professionnelRepository->find((int) $id);
+            if (!$pro) {
+                continue;
+            }
+
+            $pro->setCarteRetiree($retiree);
+            if ($retiree) {
+                $pro->setCarteRetireeAt($now);
+                $pro->setCarteRetireePar($agentIdentifier ?: 'Administration DEPPS');
+                $pro->setRetraitObservation($observation !== '' ? mb_substr($observation, 0, 255) : null);
+                if ($pro->getEmailRetraitEnvoyeAt() === null) {
+                    $pro->setEmailRetraitEnvoyeAt($now);
+                }
+            } else {
+                $pro->setCarteRetireeAt(null);
+                $pro->setCarteRetireePar(null);
+                $pro->setRetraitObservation(null);
+            }
+            $pro->setUpdatedAt();
+            $this->em->persist($pro);
+            $updated++;
+        }
+
+        $this->em->flush();
+
+        return $this->json([
+            'code' => 200,
+            'message' => $retiree
+                ? sprintf('%d carte(s) marquée(s) comme retirée(s).', $updated)
+                : sprintf('Retrait annulé pour %d carte(s).', $updated),
+            'data' => ['updated' => $updated, 'retiree' => $retiree],
+        ]);
+    }
+
+    /**
+     * Envoie (mail + notification) à un ou plusieurs professionnels que leur carte est prête.
+     * Body : { "ids": [personneId, ...], "modeleId"?: int, "sujet"?: string, "contenu"?: string }
+     */
+    #[Route('/notifier/carte-prete', methods: ['POST'])]
+    #[OA\Tag(name: 'professionnel')]
+    public function notifierCartePrete(
+        Request $request,
+        UserRepository $userRepository,
+        ProfessionnelRepository $professionnelRepository,
+        \App\Repository\ModeleMessageRetraitRepository $modeleRepository,
+        SendMailService $sendMailService
+    ): Response {
+        return $this->notifierProfessionnels($request, $userRepository, $professionnelRepository, $modeleRepository, $sendMailService, 'carte_prete');
+    }
+
+    /**
+     * Envoie (mail + notification) à un ou plusieurs professionnels que leur dossier est incomplet.
+     * Body : { "ids": [personneId, ...], "motif"?: string, "modeleId"?: int, "sujet"?: string, "contenu"?: string }
+     */
+    #[Route('/notifier/dossier-incomplet', methods: ['POST'])]
+    #[OA\Tag(name: 'professionnel')]
+    public function notifierDossierIncomplet(
+        Request $request,
+        UserRepository $userRepository,
+        ProfessionnelRepository $professionnelRepository,
+        \App\Repository\ModeleMessageRetraitRepository $modeleRepository,
+        SendMailService $sendMailService
+    ): Response {
+        return $this->notifierProfessionnels($request, $userRepository, $professionnelRepository, $modeleRepository, $sendMailService, 'dossier_incomplet');
+    }
+
+    private function notifierProfessionnels(
+        Request $request,
+        UserRepository $userRepository,
+        ProfessionnelRepository $professionnelRepository,
+        \App\Repository\ModeleMessageRetraitRepository $modeleRepository,
+        SendMailService $sendMailService,
+        string $type
+    ): Response {
+        $admin = $this->getUser();
+        if (!$admin || \in_array($admin->getTypeUser(), ['PROFESSIONNEL', 'ETABLISSEMENT'], true)) {
+            return $this->json(['code' => 403, 'message' => 'Action non autorisée.'], Response::HTTP_FORBIDDEN);
+        }
+
+        $data         = json_decode($request->getContent(), true) ?? [];
+        $ids          = array_values(array_unique(array_filter((array) ($data['ids'] ?? []), 'is_numeric')));
+        $motif        = trim((string) ($data['motif'] ?? ''));
+        $modeleId     = isset($data['modeleId']) && is_numeric($data['modeleId']) ? (int) $data['modeleId'] : null;
+        $customSujet  = trim((string) ($data['sujet'] ?? ''));
+        $customCorps  = trim((string) ($data['contenu'] ?? ''));
+
+        if (empty($ids)) {
+            return $this->json(['code' => 400, 'message' => 'Aucun professionnel sélectionné.'], Response::HTTP_BAD_REQUEST);
+        }
+
+        $modele = $modeleId !== null ? $modeleRepository->find($modeleId) : null;
+
+        $sujetTemplate = $customSujet !== ''
+            ? $customSujet
+            : ($modele?->getSujet() ?: ($type === 'carte_prete'
+                ? 'Votre carte professionnelle est prête - DEPPS'
+                : 'Votre dossier est incomplet - DEPPS'));
+
+        $corpsTemplate = $customCorps !== '' ? $customCorps : ($modele?->getContenu() ?? '');
+        $badgeLabel = $modele?->getBadge();
+        $nomModeleTrace = $modele?->getTitre() ?? ($customCorps !== '' ? 'Message personnalisé' : ($type === 'carte_prete' ? 'Carte prête (standard)' : 'Dossier incomplet'));
+
+        $envoyes = 0;
+        $echecs  = [];
+        $now     = new \DateTime();
+
+        foreach ($ids as $id) {
+            $pro = $professionnelRepository->find((int) $id);
+            $user = $userRepository->findOneBy(['personne' => (int) $id]);
+            $personne = $pro ?? $user?->getPersonne();
+
+            if (!$personne) {
+                $echecs[] = ['id' => (int) $id, 'raison' => 'Professionnel introuvable'];
+                continue;
+            }
+
+            $civilite = method_exists($personne, 'getCivilite') ? ($personne->getCivilite()?->getLibelle() ?? '') : '';
+            $nom = (string) ($personne->getNom() ?? '');
+            $prenoms = (string) ($personne->getPrenoms() ?? '');
+            $nomComplet = trim($civilite . ' ' . $nom . ' ' . $prenoms);
+            $codePro = method_exists($personne, 'getCode') ? (string) ($personne->getCode() ?? '') : '';
+            $profLibelle = method_exists($personne, 'getProfession') ? (string) ($personne->getProfession()?->getLibelle() ?? '') : '';
+
+            $vars = [
+                '{nom_complet}' => $nomComplet,
+                '{nom}'         => $nom,
+                '{prenoms}'     => $prenoms,
+                '{civilite}'    => $civilite,
+                '{code}'        => $codePro !== '' ? $codePro : 'N/A',
+                '{profession}'  => $profLibelle !== '' ? $profLibelle : 'Professionnel de santé',
+                '{motif}'       => $motif !== '' ? ('Précision : ' . $motif) : '',
+            ];
+
+            $sujetFinal = trim(strtr($sujetTemplate, $vars));
+            $paragraphes = [];
+
+            if ($corpsTemplate !== '') {
+                $renderedCorps = strtr($corpsTemplate, $vars);
+                foreach (preg_split('/\R{2,}|\R/u', $renderedCorps) ?: [] as $line) {
+                    $trimmedLine = trim($line);
+                    if ($trimmedLine !== '') {
+                        $paragraphes[] = $trimmedLine;
+                    }
+                }
+                $notifText = 'Bonjour ' . $nomComplet . ', ' . implode(' ', $paragraphes);
+            } elseif ($type === 'carte_prete') {
+                $notifText = sprintf(
+                    'Bonjour %s, à l\'issue de la session du comité de recensement, votre demande a obtenu une suite favorable. Veuillez passer à la DEPPS (porte 16) retirer votre carte professionnelle.',
+                    $nomComplet
+                );
+            } else {
+                $notifText = sprintf('Bonjour %s, votre dossier est incomplet.', $nomComplet);
+                if ($motif !== '') {
+                    $notifText .= ' Motif : ' . $motif;
+                }
+                $notifText .= ' Veuillez le compléter.';
+            }
+
+            if ($user) {
+                try {
+                    $sendMailService->sendNotification(mb_strimwidth($notifText, 0, 255, '…'), $user, $admin);
+                } catch (\Exception $e) {
+                    $echecs[] = ['id' => (int) $id, 'raison' => 'Notification: ' . $e->getMessage()];
+                }
+            }
+
+            $emailTo = method_exists($personne, 'getEmail') ? $personne->getEmail() : null;
+            if (!$emailTo || !filter_var($emailTo, FILTER_VALIDATE_EMAIL)) {
+                $emailTo = $user?->getEmail();
+            }
+
+            // Si c'est un envoi "carte_prete", on trace l'envoi sur le professionnel même si le mail SMTP rencontre un souci ou dès l'envoi réussi
+            $mailSentOk = false;
+            if (!$emailTo || !filter_var($emailTo, FILTER_VALIDATE_EMAIL)) {
+                $echecs[] = ['id' => (int) $id, 'raison' => 'Aucune adresse e-mail valide'];
+            } else {
+                try {
+                    $sendMailService->send('depps@leadagro.net', $emailTo, $sujetFinal, 'notification_professionnel', [
+                        'type'        => $type,
+                        'nomComplet'  => $nomComplet,
+                        'motif'       => $motif,
+                        'badgeLabel'  => $badgeLabel,
+                        'paragraphes' => $paragraphes,
+                    ]);
+                    $envoyes++;
+                    $mailSentOk = true;
+                } catch (\Exception $e) {
+                    $echecs[] = ['id' => (int) $id, 'raison' => 'Échec e-mail: ' . $e->getMessage()];
+                }
+            }
+
+            if ($type === 'carte_prete' && $personne instanceof \App\Entity\Professionnel && ($mailSentOk || $user !== null)) {
+                $personne->setEmailRetraitEnvoyeAt($now);
+                $personne->setNbRelancesRetrait(($personne->getNbRelancesRetrait() ?? 0) + 1);
+                $personne->setDernierModeleRetrait(mb_substr($nomModeleTrace, 0, 255));
+                if ($personne->isCarteRetiree() === null) {
+                    $personne->setCarteRetiree(false);
+                }
+                $this->em->persist($personne);
+            }
+        }
+
+        $this->em->flush();
+
+        return $this->json([
+            'code'    => 200,
+            'message' => sprintf('%d e-mail(s) envoyé(s) sur %d.', $envoyes, \count($ids)),
+            'data'    => ['envoyes' => $envoyes, 'total' => \count($ids), 'echecs' => $echecs],
+        ]);
+    }
+
     private function getMailSubject(string $transition): string
     {
         return match ($transition) {
