@@ -9,6 +9,7 @@ use App\Entity\Etablissement;
 use App\Entity\EtablissementTerrain;
 use App\Entity\Fichier;
 use App\Entity\GeolocalisationTerrain;
+use App\Enum\TypeTerrain;
 use App\Repository\GeolocalisationTerrainRepository;
 use App\Service\PlaqueGeolocalisation;
 use App\Repository\CommuneRepository;
@@ -109,6 +110,14 @@ class ApiTerrainController extends ApiInterface
         return $this->json(['code' => 200, 'data' => ['token' => $this->genererToken($agent), 'agentNom' => $agent, 'expiresIn' => self::TOKEN_VALIDITE]]);
     }
 
+    /** Types de mission proposés à l'agent. */
+    #[Route('/public/types', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function types(): Response
+    {
+        return $this->json(['code' => 200, 'data' => TypeTerrain::liste()]);
+    }
+
     /**
      * @param array<string, bool> $champs nom du champ => obligatoire ?
      * @return array<string, UploadedFile>|Response
@@ -173,6 +182,36 @@ class ApiTerrainController extends ApiInterface
         return [round($lat, 6), round($lng, 6)];
     }
 
+    /**
+     * Type de mission terrain envoyé par l'agent (multipart ou JSON).
+     *
+     * @return string|Response|null code validé, erreur 422, ou null si absent et facultatif
+     */
+    private function lireTypeTerrain(Request $request, bool $obligatoire): string|Response|null
+    {
+        $valeur = $request->request->get('typeTerrain');
+        if ($valeur === null) {
+            $body = json_decode($request->getContent(), true);
+            $valeur = \is_array($body) ? ($body['typeTerrain'] ?? null) : null;
+        }
+        $valeur = strtoupper(trim((string) ($valeur ?? '')));
+        if ($valeur === '') {
+            return $obligatoire
+                ? $this->json(['code' => 422, 'message' => 'Choisissez le type de mission (IGS, contrôle ou conformité).'], Response::HTTP_UNPROCESSABLE_ENTITY)
+                : null;
+        }
+        if (TypeTerrain::tryFrom($valeur) === null) {
+            return $this->json(['code' => 422, 'message' => 'Type de mission inconnu.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return $valeur;
+    }
+
+    private function libelleTypeTerrain(?string $code): ?string
+    {
+        return $code !== null ? TypeTerrain::tryFrom($code)?->libelle() : null;
+    }
+
     private function urlFichier(?Fichier $f): ?string
     {
         if (!$f || !$f->getAlt()) {
@@ -194,6 +233,8 @@ class ApiTerrainController extends ApiInterface
             'latitude' => $t->getLatitude() !== null ? (float) $t->getLatitude() : null,
             'longitude' => $t->getLongitude() !== null ? (float) $t->getLongitude() : null,
             'precisionMetres' => $t->getPrecisionMetres(),
+            'typeTerrain' => $t->getTypeTerrain(),
+            'typeTerrainLibelle' => $this->libelleTypeTerrain($t->getTypeTerrain()),
             'photoFacade' => $this->urlFichier($t->getPhotoFacade()),
             'photoInterieur1' => $this->urlFichier($t->getPhotoInterieur1()),
             'photoInterieur2' => $this->urlFichier($t->getPhotoInterieur2()),
@@ -293,6 +334,10 @@ class ApiTerrainController extends ApiInterface
             return $this->json(['code' => 404, 'message' => 'Établissement introuvable.'], Response::HTTP_NOT_FOUND);
         }
 
+        $typeTerrain = $this->lireTypeTerrain($request, true);
+        if ($typeTerrain instanceof Response) {
+            return $typeTerrain;
+        }
         $coords = $this->lireCoordonnees($request->request->get('latitude'), $request->request->get('longitude'));
         if (\is_string($coords)) {
             return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -310,6 +355,7 @@ class ApiTerrainController extends ApiInterface
 
         $journal = (new GeolocalisationTerrain())
             ->setEtablissement($etab)
+            ->setTypeTerrain($typeTerrain)
             ->setAgentNom((string) $request->attributes->get('terrain_agent'))
             ->setLatitude((string) $coords[0])
             ->setLongitude((string) $coords[1])
@@ -340,6 +386,10 @@ class ApiTerrainController extends ApiInterface
         $adresse = $this->majuscules($request->request->get('adresse'));
         $agentNom = (string) $request->attributes->get('terrain_agent', '');
         $whatsapp = trim((string) $request->request->get('whatsapp', ''));
+        $typeTerrain = $this->lireTypeTerrain($request, true);
+        if ($typeTerrain instanceof Response) {
+            return $typeTerrain;
+        }
         if ($agentNom === '' || $nom === '' || $adresse === '' || $whatsapp === '') {
             return $this->json(['code' => 422, 'message' => 'Le nom de l’agent, le nom de l’établissement, l’adresse et le numéro WhatsApp sont obligatoires.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
@@ -376,6 +426,7 @@ class ApiTerrainController extends ApiInterface
             ->setLatitude((string) $coords[0])
             ->setLongitude((string) $coords[1])
             ->setPrecisionMetres(is_numeric($request->request->get('precisionMetres')) ? (float) $request->request->get('precisionMetres') : null)
+            ->setTypeTerrain($typeTerrain)
             ->setAgentNom(mb_substr($agentNom, 0, 150))
             ->setCommentaire($this->texteOuNull($this->majuscules($request->request->get('commentaire')), 2000));
 
@@ -411,10 +462,14 @@ class ApiTerrainController extends ApiInterface
         }
 
         $statut = trim((string) $request->query->get('statut', ''));
+        $type = strtoupper(trim((string) $request->query->get('typeTerrain', '')));
 
         return $this->json([
             'code' => 200,
-            'data' => array_map(fn (EtablissementTerrain $t) => $this->serializeTerrain($t), $repository->findByStatut($statut !== '' ? $statut : null)),
+            'data' => array_map(
+                fn (EtablissementTerrain $t) => $this->serializeTerrain($t),
+                $repository->findByStatut($statut !== '' ? $statut : null, $type !== '' ? $type : null)
+            ),
         ]);
     }
 
@@ -474,6 +529,8 @@ class ApiTerrainController extends ApiInterface
                 return $this->serializeEtablissement($e) + [
                     'updatedAt' => $e->getUpdatedAt()?->format(\DateTimeInterface::ATOM),
                     'agentNom' => $g?->getAgentNom(),
+                    'typeTerrain' => $g?->getTypeTerrain(),
+                    'typeTerrainLibelle' => $this->libelleTypeTerrain($g?->getTypeTerrain()),
                     'precisionMetres' => $g?->getPrecisionMetres(),
                     'photoFacade' => $this->urlFichier($g?->getPhotoFacade()),
                     'photoInterieur1' => $this->urlFichier($g?->getPhotoInterieur1()),
@@ -536,6 +593,10 @@ class ApiTerrainController extends ApiInterface
         if ($nom === '' || $adresse === '' || $agentNom === '' || $whatsapp === '' || $commune === '') {
             return $this->json(['code' => 422, 'message' => 'Agent, établissement, commune, adresse et WhatsApp sont obligatoires.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
+        $typeTerrain = $this->lireTypeTerrain($request, false);
+        if ($typeTerrain instanceof Response) {
+            return $typeTerrain;
+        }
         if (!preg_match('/^\+?[0-9 .\-]{8,20}$/', $whatsapp)) {
             return $this->json(['code' => 422, 'message' => 'Numéro WhatsApp invalide.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
@@ -563,6 +624,9 @@ class ApiTerrainController extends ApiInterface
             ->setLatitude((string) $coords[0])
             ->setLongitude((string) $coords[1])
             ->setCommentaire($this->texteOuNull($this->majuscules($request->request->get('commentaire')), 2000));
+        if ($typeTerrain !== null) {
+            $terrain->setTypeTerrain($typeTerrain);
+        }
         $this->enregistrerPhotos($terrain, $fichiers);
         $terrain->setUpdatedBy($this->getUser());
         $terrain->setUpdatedAt();
@@ -587,6 +651,10 @@ class ApiTerrainController extends ApiInterface
         if ($agentNom === '') {
             return $this->json(['code' => 422, 'message' => 'Le nom de l’agent est obligatoire.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
+        $typeTerrain = $this->lireTypeTerrain($request, false);
+        if ($typeTerrain instanceof Response) {
+            return $typeTerrain;
+        }
         $coords = $this->lireCoordonnees($request->request->get('latitude'), $request->request->get('longitude'));
         if (\is_string($coords)) {
             return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -607,9 +675,81 @@ class ApiTerrainController extends ApiInterface
         $journal->setAgentNom(mb_substr($agentNom, 0, 150))
             ->setLatitude((string) $coords[0])
             ->setLongitude((string) $coords[1]);
+        if ($typeTerrain !== null) {
+            $journal->setTypeTerrain($typeTerrain);
+        }
         $this->enregistrerPhotos($journal, $fichiers);
         $journalRepository->add($journal, true);
 
         return $this->json(['code' => 200, 'message' => 'Géolocalisation modifiée.', 'data' => $this->serializeEtablissement($etab)]);
+    }
+
+    /**
+     * Carte des missions terrain (administrateur) : établissements existants géolocalisés
+     * (dernier relevé par établissement et par type de mission) et nouveaux établissements relevés.
+     * Filtre facultatif : ?typeTerrain=IGS|MISSION_TERRAIN_CONTROLE|MISSION_TERRAIN_CONFORMITE|NON_RENSEIGNE
+     */
+    #[Route('/carte', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function carte(Request $request, GeolocalisationTerrainRepository $journalRepository, EtablissementTerrainRepository $terrainRepository): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
+
+        $filtre = strtoupper(trim((string) $request->query->get('typeTerrain', '')));
+        $garder = static fn (?string $type): bool => $filtre === ''
+            || ($filtre === 'NON_RENSEIGNE' ? $type === null : $type === $filtre);
+
+        $points = [];
+        foreach ($journalRepository->pointsCarte() as $g) {
+            if (!$garder($g['typeTerrain'])) {
+                continue;
+            }
+            $points[] = [
+                'cle' => 'existant-' . $g['etablissementId'] . '-' . ($g['typeTerrain'] ?? 'NR'),
+                'source' => 'existant',
+                'id' => (int) $g['etablissementId'],
+                'nom' => $g['denomination'],
+                'code' => $g['code'],
+                'commune' => $g['commune'],
+                'quartier' => $g['quartier'],
+                'adresse' => $g['adresse'],
+                'latitude' => (float) $g['latitude'],
+                'longitude' => (float) $g['longitude'],
+                'typeTerrain' => $g['typeTerrain'],
+                'typeTerrainLibelle' => $this->libelleTypeTerrain($g['typeTerrain']),
+                'statut' => null,
+                'agentNom' => $g['agentNom'],
+                'date' => $g['createdAt'] instanceof \DateTimeInterface ? $g['createdAt']->format(\DateTimeInterface::ATOM) : null,
+                'photoFacade' => $g['photoAlt'] ? '/uploads/' . ltrim((string) $g['photoPath'], '/') . '/' . $g['photoAlt'] : null,
+            ];
+        }
+
+        foreach ($terrainRepository->findByStatut(null) as $t) {
+            if ($t->getLatitude() === null || $t->getLongitude() === null || !$garder($t->getTypeTerrain())) {
+                continue;
+            }
+            $points[] = [
+                'cle' => 'nouveau-' . $t->getId(),
+                'source' => 'nouveau',
+                'id' => $t->getId(),
+                'nom' => $t->getNom(),
+                'code' => null,
+                'commune' => $t->getCommune(),
+                'quartier' => $t->getQuartier(),
+                'adresse' => $t->getAdresse(),
+                'latitude' => (float) $t->getLatitude(),
+                'longitude' => (float) $t->getLongitude(),
+                'typeTerrain' => $t->getTypeTerrain(),
+                'typeTerrainLibelle' => $this->libelleTypeTerrain($t->getTypeTerrain()),
+                'statut' => $t->getStatut(),
+                'agentNom' => $t->getAgentNom(),
+                'date' => $t->getCreatedAt()?->format(\DateTimeInterface::ATOM),
+                'photoFacade' => $this->urlFichier($t->getPhotoFacade()),
+            ];
+        }
+
+        return $this->json(['code' => 200, 'data' => ['types' => TypeTerrain::liste(), 'points' => $points]]);
     }
 }

@@ -300,14 +300,16 @@ class ProfessionnelRepository extends ServiceEntityRepository
     {
         $qb = $this->createQueryBuilder('p')
             ->select([
-                'IDENTITY(p.lieuObtentionDiplome) as lieu_id',
+                // Depuis le 10/06/2026, lieuObtentionDiplome est un texte libre : la relation
+                // LieuDiplome (local / étranger) s'appelle origineDiplome.
+                'IDENTITY(p.origineDiplome) as lieu_id',
                 'l.libelle as lieu_nom',
                 'IDENTITY(p.civilite) as civilite_id',
                 'c.libelle as civilite_libelle',
                 'p.dateNaissance',
                 'p.id'
             ])
-            ->leftJoin('p.lieuObtentionDiplome', 'l')
+            ->leftJoin('p.origineDiplome', 'l')
             ->leftJoin('p.civilite', 'c');
 
         if ($startDate !== null && $endDate !== null) {

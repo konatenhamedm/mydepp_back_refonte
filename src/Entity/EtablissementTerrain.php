@@ -15,6 +15,7 @@ use Symfony\Component\Serializer\Attribute\Groups as Group;
  */
 #[ORM\Entity(repositoryClass: EtablissementTerrainRepository::class)]
 #[ORM\Table(name: 'etablissement_terrain')]
+#[ORM\Index(name: 'IDX_ET_TYPE_TERRAIN', columns: ['type_terrain'])]
 #[ORM\HasLifecycleCallbacks]
 class EtablissementTerrain
 {
@@ -63,6 +64,11 @@ class EtablissementTerrain
     #[ORM\Column(type: Types::FLOAT, nullable: true)]
     #[Group(['group1'])]
     private ?float $precisionMetres = null;
+
+    /** Type de mission (App\Enum\TypeTerrain) ; null pour les relevés antérieurs au 07/12/2026. */
+    #[ORM\Column(length: 40, nullable: true)]
+    #[Group(['group1'])]
+    private ?string $typeTerrain = null;
 
     #[ORM\ManyToOne(cascade: ['persist'], fetch: 'EAGER')]
     #[ORM\JoinColumn(nullable: true, onDelete: 'SET NULL')]
@@ -122,6 +128,9 @@ class EtablissementTerrain
 
     public function getPrecisionMetres(): ?float { return $this->precisionMetres; }
     public function setPrecisionMetres(?float $precisionMetres): static { $this->precisionMetres = $precisionMetres; return $this; }
+
+    public function getTypeTerrain(): ?string { return $this->typeTerrain; }
+    public function setTypeTerrain(?string $typeTerrain): static { $this->typeTerrain = $typeTerrain; return $this; }
 
     public function getPhotoFacade(): ?Fichier { return $this->photoFacade; }
     public function setPhotoFacade(?Fichier $photoFacade): static { $this->photoFacade = $photoFacade; return $this; }
