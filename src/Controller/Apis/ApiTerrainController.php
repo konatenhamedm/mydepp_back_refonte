@@ -9,12 +9,14 @@ use App\Entity\Etablissement;
 use App\Entity\EtablissementTerrain;
 use App\Entity\Fichier;
 use App\Entity\GeolocalisationTerrain;
+use App\Entity\PlaqueImmatriculation;
 use App\Enum\TypeTerrain;
 use App\Repository\GeolocalisationTerrainRepository;
 use App\Service\PlaqueGeolocalisation;
 use App\Repository\CommuneRepository;
 use App\Repository\EtablissementRepository;
 use App\Repository\EtablissementTerrainRepository;
+use App\Repository\PlaqueImmatriculationRepository;
 use Psr\Cache\CacheItemPoolInterface;
 use OpenApi\Attributes as OA;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -200,8 +202,12 @@ class ApiTerrainController extends ApiInterface
                 ? $this->json(['code' => 422, 'message' => 'Choisissez le type de mission (IGS, contrôle ou conformité).'], Response::HTTP_UNPROCESSABLE_ENTITY)
                 : null;
         }
-        if (TypeTerrain::tryFrom($valeur) === null) {
+        $type = TypeTerrain::tryFrom($valeur);
+        if ($type === null) {
             return $this->json(['code' => 422, 'message' => 'Type de mission inconnu.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        if (!$type->concerneEtablissements()) {
+            return $this->json(['code' => 422, 'message' => 'La pose de plaque se géolocalise depuis la plaque, pas depuis un établissement.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         return $valeur;
@@ -684,14 +690,108 @@ class ApiTerrainController extends ApiInterface
         return $this->json(['code' => 200, 'message' => 'Géolocalisation modifiée.', 'data' => $this->serializeEtablissement($etab)]);
     }
 
+    /* ───────────── Mission « géolocalisation de pose de plaque d'immatriculation » ───────────── */
+
+    private function serializePlaque(PlaqueImmatriculation $p): array
+    {
+        return [
+            'id' => $p->getId(),
+            'denomination' => $p->getDenomination(),
+            'nature' => $p->getNature(),
+            'immatriculation' => $p->getImmatriculation(),
+            'numeroDossier' => $p->getNumeroDossier(),
+            'localisation' => $p->getLocalisation(),
+            'telephoneEtablissement' => $p->getTelephoneEtablissement(),
+            'pose' => $p->estPoseGeolocalisee() ? [
+                'latitude' => $p->getPoseLatitude(),
+                'longitude' => $p->getPoseLongitude(),
+                'precisionMetres' => $p->getPosePrecisionMetres(),
+                'agentNom' => $p->getPoseAgentNom(),
+                'date' => $p->getPoseDate()?->format(\DateTimeInterface::ATOM),
+            ] : null,
+        ];
+    }
+
+    /** Téléphone de l'établissement : 8 à 15 chiffres, « + » initial accepté ; espaces, points et tirets retirés. */
+    private function lireTelephone(mixed $valeur): ?string
+    {
+        $tel = preg_replace('/[\s.\-()\/]+/', '', trim((string) ($valeur ?? '')));
+
+        return preg_match('/^\+?\d{8,15}$/', (string) $tel) ? $tel : null;
+    }
+
+    #[Route('/public/plaques/recherche', methods: ['GET'])]
+    #[OA\Get(summary: 'Recherche d’une plaque d’immatriculation (nom, immatriculation, dossier, localisation)')]
+    #[OA\Tag(name: 'terrain')]
+    public function rechercherPlaques(Request $request, PlaqueImmatriculationRepository $repository): Response
+    {
+        if ($denied = $this->checkAgentAccess($request)) {
+            return $denied;
+        }
+
+        $q = trim((string) $request->query->get('q', ''));
+        if (mb_strlen($q) < 2) {
+            return $this->json(['code' => 200, 'data' => []]);
+        }
+
+        $plaques = $repository->createQueryBuilder('p')
+            ->where('p.denomination LIKE :q OR p.immatriculation LIKE :q OR p.numeroDossier LIKE :q OR p.localisation LIKE :q')
+            ->setParameter('q', '%' . addcslashes($q, '%_\\') . '%')
+            ->orderBy('p.denomination', 'ASC')
+            ->setMaxResults(20)
+            ->getQuery()->getResult();
+
+        return $this->json(['code' => 200, 'data' => array_map(fn (PlaqueImmatriculation $p) => $this->serializePlaque($p), $plaques)]);
+    }
+
+    /** L'agent enregistre la position GPS de la plaque posée et le téléphone de l'établissement (JSON). */
+    #[Route('/public/plaques/{id}/pose', methods: ['POST', 'PUT'], requirements: ['id' => '\d+'])]
+    #[OA\Post(summary: 'Géolocalisation de la pose d’une plaque d’immatriculation')]
+    #[OA\Tag(name: 'terrain')]
+    public function geolocaliserPosePlaque(int $id, Request $request, PlaqueImmatriculationRepository $repository): Response
+    {
+        if ($denied = $this->checkAgentAccess($request)) {
+            return $denied;
+        }
+        $plaque = $repository->find($id);
+        if (!$plaque) {
+            return $this->json(['code' => 404, 'message' => 'Plaque introuvable.'], Response::HTTP_NOT_FOUND);
+        }
+
+        $body = json_decode($request->getContent(), true);
+        $body = \is_array($body) ? $body : $request->request->all();
+        $telephone = $this->lireTelephone($body['telephone'] ?? null);
+        if ($telephone === null) {
+            return $this->json(['code' => 422, 'message' => 'Numéro de téléphone de l’établissement invalide (8 à 15 chiffres).'], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $coords = $this->lireCoordonnees($body['latitude'] ?? null, $body['longitude'] ?? null);
+        if (\is_string($coords)) {
+            return $this->json(['code' => 422, 'message' => $coords], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+        $precision = $body['precisionMetres'] ?? null;
+
+        $plaque->setPose(
+            $coords[0],
+            $coords[1],
+            is_numeric($precision) ? round((float) $precision, 1) : null,
+            mb_substr((string) $request->attributes->get('terrain_agent'), 0, 150),
+            new \DateTimeImmutable(),
+        );
+        $plaque->setTelephoneEtablissement($telephone);
+        $repository->enregistrerPose($plaque);
+
+        return $this->json(['code' => 200, 'message' => 'Position de la plaque enregistrée.', 'data' => $this->serializePlaque($plaque)]);
+    }
+
     /**
      * Carte des missions terrain (administrateur) : établissements existants géolocalisés
      * (dernier relevé par établissement et par type de mission) et nouveaux établissements relevés.
-     * Filtre facultatif : ?typeTerrain=IGS|MISSION_TERRAIN_CONTROLE|MISSION_TERRAIN_CONFORMITE|NON_RENSEIGNE
+     * et plaques d'immatriculation dont la pose a été géolocalisée.
+     * Filtre facultatif : ?typeTerrain=IGS|MISSION_TERRAIN_CONTROLE|MISSION_TERRAIN_CONFORMITE|GEOLOCALISATION_POSE_PLAQUE|NON_RENSEIGNE
      */
     #[Route('/carte', methods: ['GET'])]
     #[OA\Tag(name: 'terrain')]
-    public function carte(Request $request, GeolocalisationTerrainRepository $journalRepository, EtablissementTerrainRepository $terrainRepository): Response
+    public function carte(Request $request, GeolocalisationTerrainRepository $journalRepository, EtablissementTerrainRepository $terrainRepository, PlaqueImmatriculationRepository $plaqueRepository): Response
     {
         if ($denied = $this->checkAdminAccess()) {
             return $denied;
@@ -748,6 +848,30 @@ class ApiTerrainController extends ApiInterface
                 'date' => $t->getCreatedAt()?->format(\DateTimeInterface::ATOM),
                 'photoFacade' => $this->urlFichier($t->getPhotoFacade()),
             ];
+        }
+
+        if ($garder(TypeTerrain::POSE_PLAQUE->value)) {
+            foreach ($plaqueRepository->findAvecPose() as $p) {
+                $points[] = [
+                    'cle' => 'plaque-' . $p->getId(),
+                    'source' => 'plaque',
+                    'id' => $p->getId(),
+                    'nom' => $p->getDenomination(),
+                    'code' => $p->getImmatriculation(),
+                    'commune' => null,
+                    'quartier' => null,
+                    'adresse' => $p->getLocalisation(),
+                    'latitude' => $p->getPoseLatitude(),
+                    'longitude' => $p->getPoseLongitude(),
+                    'typeTerrain' => TypeTerrain::POSE_PLAQUE->value,
+                    'typeTerrainLibelle' => TypeTerrain::POSE_PLAQUE->libelle(),
+                    'statut' => null,
+                    'agentNom' => $p->getPoseAgentNom(),
+                    'date' => $p->getPoseDate()?->format(\DateTimeInterface::ATOM),
+                    'photoFacade' => null,
+                    'telephone' => $p->getTelephoneEtablissement(),
+                ];
+            }
         }
 
         return $this->json(['code' => 200, 'data' => ['types' => TypeTerrain::liste(), 'points' => $points]]);

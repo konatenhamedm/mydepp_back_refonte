@@ -61,4 +61,45 @@ class PlaqueImmatriculationRepository extends ServiceEntityRepository
             ->getQuery()
             ->getResult();
     }
+
+    /**
+     * Enregistre le relevé de pose et le téléphone sans passer par le PreUpdate de l'entité :
+     * updated_at reste inchangé, car il date le contenu de la plaque (fiche, QR codes) et sert
+     * de marque à la vérification visuelle de la plaque dans le back-office.
+     */
+    public function enregistrerPose(PlaqueImmatriculation $p): void
+    {
+        $this->getEntityManager()->createQueryBuilder()
+            ->update(PlaqueImmatriculation::class, 'p')
+            ->set('p.poseLatitude', ':lat')
+            ->set('p.poseLongitude', ':lng')
+            ->set('p.posePrecisionMetres', ':precision')
+            ->set('p.poseAgentNom', ':agent')
+            ->set('p.poseDate', ':date')
+            ->set('p.telephoneEtablissement', ':tel')
+            ->where('p.id = :id')
+            ->setParameter('lat', $p->getPoseLatitude())
+            ->setParameter('lng', $p->getPoseLongitude())
+            ->setParameter('precision', $p->getPosePrecisionMetres())
+            ->setParameter('agent', $p->getPoseAgentNom())
+            ->setParameter('date', $p->getPoseDate(), 'datetime_immutable')
+            ->setParameter('tel', $p->getTelephoneEtablissement())
+            ->setParameter('id', $p->getId())
+            ->getQuery()
+            ->execute();
+    }
+
+    /**
+     * Plaques dont la pose a été géolocalisée sur le terrain par un agent.
+     *
+     * @return PlaqueImmatriculation[]
+     */
+    public function findAvecPose(): array
+    {
+        return $this->createQueryBuilder('p')
+            ->where('p.poseLatitude IS NOT NULL AND p.poseLongitude IS NOT NULL')
+            ->orderBy('p.poseDate', 'DESC')
+            ->getQuery()
+            ->getResult();
+    }
 }

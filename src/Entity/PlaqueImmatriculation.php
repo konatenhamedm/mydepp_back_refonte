@@ -67,6 +67,26 @@ class PlaqueImmatriculation
     #[ORM\Column(type: Types::FLOAT, nullable: true)]
     private ?float $longitude = null;
 
+    // Mission terrain « géolocalisation de pose de plaque » : position GPS relevée sur place
+    // par l'agent à l'emplacement de la plaque posée, et téléphone de l'établissement.
+    #[ORM\Column(type: Types::FLOAT, nullable: true)]
+    private ?float $poseLatitude = null;
+
+    #[ORM\Column(type: Types::FLOAT, nullable: true)]
+    private ?float $poseLongitude = null;
+
+    #[ORM\Column(type: Types::FLOAT, nullable: true)]
+    private ?float $posePrecisionMetres = null;
+
+    #[ORM\Column(length: 150, nullable: true)]
+    private ?string $poseAgentNom = null;
+
+    #[ORM\Column(nullable: true)]
+    private ?\DateTimeImmutable $poseDate = null;
+
+    #[ORM\Column(length: 30, nullable: true)]
+    private ?string $telephoneEtablissement = null;
+
     public function getId(): ?int
     {
         return $this->id;
@@ -208,6 +228,58 @@ class PlaqueImmatriculation
     {
         $this->latitude = $latitude;
         $this->longitude = $longitude;
+        return $this;
+    }
+
+    public function getPoseLatitude(): ?float
+    {
+        return $this->poseLatitude;
+    }
+
+    public function getPoseLongitude(): ?float
+    {
+        return $this->poseLongitude;
+    }
+
+    public function getPosePrecisionMetres(): ?float
+    {
+        return $this->posePrecisionMetres;
+    }
+
+    public function getPoseAgentNom(): ?string
+    {
+        return $this->poseAgentNom;
+    }
+
+    public function getPoseDate(): ?\DateTimeImmutable
+    {
+        return $this->poseDate;
+    }
+
+    public function estPoseGeolocalisee(): bool
+    {
+        return $this->poseLatitude !== null && $this->poseLongitude !== null;
+    }
+
+    /** Relevé de l'agent sur place ; tout à null : efface le relevé. */
+    public function setPose(?float $latitude, ?float $longitude, ?float $precisionMetres, ?string $agentNom, ?\DateTimeImmutable $date): static
+    {
+        $this->poseLatitude = $latitude;
+        $this->poseLongitude = $longitude;
+        $this->posePrecisionMetres = $precisionMetres;
+        $this->poseAgentNom = $agentNom;
+        $this->poseDate = $date;
+        return $this;
+    }
+
+    public function getTelephoneEtablissement(): ?string
+    {
+        return $this->telephoneEtablissement;
+    }
+
+    public function setTelephoneEtablissement(?string $telephoneEtablissement): static
+    {
+        $this->telephoneEtablissement = $telephoneEtablissement;
         return $this;
     }
 }
