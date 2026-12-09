@@ -83,12 +83,21 @@ class ApiPlaqueImmatriculationController extends ApiInterface
             'createdAt' => $p->getCreatedAt()?->format(\DateTimeInterface::ATOM),
             'updatedAt' => $p->getUpdatedAt()?->format(\DateTimeInterface::ATOM),
             'position' => $this->position($p),
+            'telephoneEtablissement' => $p->getTelephoneEtablissement(),
+            'pose' => $p->estPoseGeolocalisee() ? [
+                'latitude' => $p->getPoseLatitude(),
+                'longitude' => $p->getPoseLongitude(),
+                'precisionMetres' => $p->getPosePrecisionMetres(),
+                'agentNom' => $p->getPoseAgentNom(),
+                'date' => $p->getPoseDate()?->format(\DateTimeInterface::ATOM),
+            ] : null,
         ];
     }
 
     /**
-     * Position sur la carte : corrigée à la main si renseignée, sinon estimée depuis la localisation
-     * (centre de la commune ou de la ville), sinon null (à placer sur la carte).
+     * Position sur la carte : corrigée à la main si renseignée, sinon relevée par GPS lors de la pose
+     * de la plaque (mission terrain), sinon estimée depuis la localisation (centre de la commune
+     * ou de la ville), sinon null (à placer sur la carte).
      *
      * @return array{latitude: float, longitude: float, precision: string, lieu: ?string}|null
      */
@@ -96,6 +105,9 @@ class ApiPlaqueImmatriculationController extends ApiInterface
     {
         if ($p->getLatitude() !== null && $p->getLongitude() !== null) {
             return ['latitude' => $p->getLatitude(), 'longitude' => $p->getLongitude(), 'precision' => 'manuelle', 'lieu' => null];
+        }
+        if ($p->estPoseGeolocalisee()) {
+            return ['latitude' => $p->getPoseLatitude(), 'longitude' => $p->getPoseLongitude(), 'precision' => 'terrain', 'lieu' => null];
         }
         $estimation = PlaqueGeolocalisation::estimer($p->getLocalisation(), $p->getImmatriculation());
 
@@ -362,7 +374,7 @@ class ApiPlaqueImmatriculationController extends ApiInterface
         $parNature = [];
         $parNiveau = [];
         $parVille = [];
-        $positions = ['manuelle' => 0, 'ville' => 0, 'aPlacer' => 0];
+        $positions = ['manuelle' => 0, 'terrain' => 0, 'ville' => 0, 'aPlacer' => 0];
         $ceMois = 0;
         $debutMois = new \DateTimeImmutable('first day of this month 00:00');
 
