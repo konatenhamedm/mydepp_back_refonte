@@ -19,6 +19,7 @@ use App\Repository\EtablissementRepository;
 use App\Repository\ProfessionnelRepository;
 use App\Repository\ProfessionRepository;
 use App\Repository\RetraitRepository;
+use App\Service\RegistreFinancier;
 use App\Repository\SpecialiteRepository;
 use App\Repository\TransactionRepository;
 use App\Repository\UserRepository;
@@ -623,7 +624,8 @@ class ApiStatistiqueController extends ApiInterface
         TransactionRepository $transactionRepository,
         ProfessionnelRepository $professionnelRepository,
         EtablissementRepository $etablissementRepository,
-        RetraitRepository $retraitRepository
+        RetraitRepository $retraitRepository,
+        RegistreFinancier $registre
     ): Response {
         try {
             /** @var User $userConnected */
@@ -647,6 +649,7 @@ class ApiStatistiqueController extends ApiInterface
             $totalFee = $this->sumTransactionFieldInRange('fee', $startDate, $endDate);
             // Retraits déjà décaissés (validés par un super admin) : à déduire du
             // solde encore disponible, sur la même plage que le CA affiché.
+            $registre->synchroniser();
             $montantRetire = $retraitRepository->montantTotalValide($startDate, $endDate);
             $adhesionTypes = TransactionRepository::TYPES_ADHESION_PRO;
             $transactions = [
@@ -656,7 +659,8 @@ class ApiStatistiqueController extends ApiInterface
                 'en_attente' => $this->countEntitiesInRange(Transaction::class, ['type' => $adhesionTypes, 'state' => 0], $startDate, $endDate),
                 'fee_total' => $totalFee,
                 'montant_retire' => $montantRetire,
-                'solde_retirable' => $totalSuccessfulAmount - $totalFee - $montantRetire,
+                // Solde réel du compte de collecte, lu dans le registre des mouvements (espace DAF).
+                'solde_retirable' => $endDate ? $registre->soldeAvant($endDate->modify('+1 second')->format('Y-m-d H:i:s')) : $registre->soldeActuel(),
             ];
 
             // 3. Dossiers Professionnels

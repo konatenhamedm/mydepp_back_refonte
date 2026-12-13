@@ -51,13 +51,15 @@ class RetraitRepository extends ServiceEntityRepository
      */
     public function montantTotalValide(?\DateTimeInterface $start = null, ?\DateTimeInterface $end = null): int
     {
+        // Argent effectivement sorti : reversements exécutés (ou reçus en banque), à leur
+        // date d'exécution — même règle que le registre des mouvements de l'espace DAF.
         $qb = $this->createQueryBuilder('r')
             ->select('COALESCE(SUM(r.montant), 0)')
-            ->andWhere('r.statut = :statut')
-            ->setParameter('statut', 'valide');
+            ->andWhere('r.statut IN (:statuts)')
+            ->setParameter('statuts', [Retrait::STATUT_EXECUTE, Retrait::STATUT_RECU]);
 
         if ($start && $end) {
-            $qb->andWhere('r.traiteAt BETWEEN :start AND :end')
+            $qb->andWhere('r.executeAt BETWEEN :start AND :end')
                 ->setParameter('start', $start)
                 ->setParameter('end', $end);
         }
