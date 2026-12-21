@@ -42,7 +42,7 @@ class ApiDistrictController extends ApiInterface
     {
         try {
 
-            $districts = $districtRepository->findAll();
+            $districts = $this->listeSource($districtRepository);
 
 
 

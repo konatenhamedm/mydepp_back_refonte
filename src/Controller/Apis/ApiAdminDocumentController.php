@@ -41,7 +41,7 @@ class ApiAdminDocumentController extends ApiInterface
     {
         try {
 
-            $adminDocuments = $adminDocumentRepository->findAll();
+            $adminDocuments = $this->listeSource($adminDocumentRepository);
 
             $response =  $this->responseData($adminDocuments, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {

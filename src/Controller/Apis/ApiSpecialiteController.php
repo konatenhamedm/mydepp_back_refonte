@@ -40,7 +40,7 @@ class ApiSpecialiteController extends ApiInterface
     public function index(SpecialiteRepository $specialiteRepository): Response
     {
         try {
-            $specialites = $specialiteRepository->findAll();
+            $specialites = $this->listeSource($specialiteRepository);
             return $this->responseData($specialites, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

@@ -48,7 +48,7 @@ class ApiUserController extends ApiInterface
     public function index(UserRepository $userRepository): Response
     {
         try {
-            $users = $userRepository->findAll();
+            $users = $this->listeSource($userRepository);
             return $this->responseData($users, 'group_pro', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group_pro', ['Content-Type' => 'application/json']);

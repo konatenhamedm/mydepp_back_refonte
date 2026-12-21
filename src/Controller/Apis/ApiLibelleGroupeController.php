@@ -42,7 +42,7 @@ class ApiLibelleGroupeController extends ApiInterface
     public function index(LibelleGroupeRepository $libelleGroupeRepository): Response
     {
         try {
-            $libelleGroupes = $libelleGroupeRepository->findAll();
+            $libelleGroupes = $this->listeSource($libelleGroupeRepository);
             return $this->responseData($libelleGroupes, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

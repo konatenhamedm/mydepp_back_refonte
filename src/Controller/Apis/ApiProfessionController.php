@@ -196,7 +196,7 @@ class ApiProfessionController extends ApiInterface
   {
     try {
 
-      $professions = $professionRepository->findAll();
+      $professions = $this->listeSource($professionRepository);
 
 
 

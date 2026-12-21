@@ -32,7 +32,7 @@ class ApiOrganismeEnregistrementController extends ApiInterface
     public function index(OrganismeEnregistrementRepository $organismeEnregistrementRepository): Response
     {
         try {
-            $organismeEnregistrements = $organismeEnregistrementRepository->findAll();
+            $organismeEnregistrements = $this->listeSource($organismeEnregistrementRepository);
             return $this->responseData($organismeEnregistrements, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

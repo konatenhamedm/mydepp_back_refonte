@@ -68,9 +68,14 @@ class ApiPaiementController extends ApiInterface
             if ($montant === 'null' || $montant === '') $montant = null;
             if ($state === 'null' || $state === '') $state = null;
 
-            $transactions = $transactionRepository->getFilteredTransactions($type, $search, $montant, $startDate, $endDate, $professionId, $state);
+            $qb = $transactionRepository->getFilteredTransactionsQb($type, $search, $montant, $startDate, $endDate, $professionId, $state);
 
-            $formattedTransactions = array_map(function (Transaction $transaction) use ($professionRepository, $type) {
+            // Pagination (et recherche / filtres) exécutées en SQL : seule la page demandée est chargée.
+            $enPage = $request->query->get('with_pagination') === 'true';
+            $pagination = $enPage ? $this->paginationService->paginate($qb) : null;
+            $transactions = $enPage ? $pagination->getItems() : $qb->getQuery()->getResult();
+
+            $formatter = function (Transaction $transaction) use ($professionRepository, $type) {
                 $personne = $transaction->getUser()->getPersonne();
 
                 // Cas professionnel
@@ -155,7 +160,12 @@ class ApiPaiementController extends ApiInterface
                         "typePersonne" => $personne->getTypePersonne()->getLibelle(),
                     ])),
                 ];
-            }, $transactions);
+            };
+            $formattedTransactions = array_map($formatter, is_array($transactions) ? $transactions : iterator_to_array($transactions));
+            if ($pagination) {
+                $pagination->setItems($formattedTransactions);
+                $formattedTransactions = $pagination;
+            }
 
             $request->query->remove('startDate');
             $request->query->remove('endDate');

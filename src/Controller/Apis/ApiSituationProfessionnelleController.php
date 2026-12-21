@@ -39,7 +39,7 @@ class ApiSituationProfessionnelleController extends ApiInterface
     {
         try {
 
-            $situationProfessionnelles = $situationProfessionnelleRepository->findAll();
+            $situationProfessionnelles = $this->listeSource($situationProfessionnelleRepository);
 
 
 

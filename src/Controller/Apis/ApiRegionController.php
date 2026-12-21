@@ -42,7 +42,7 @@ class ApiRegionController extends ApiInterface
     {
         try {
 
-            $regions = $regionRepository->findAll();
+            $regions = $this->listeSource($regionRepository);
 
             $response =  $this->responseData($regions, "group_region", ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {

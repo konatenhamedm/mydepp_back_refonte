@@ -42,7 +42,7 @@ class ApiValidationWorkflowController extends ApiInterface
     {
         try {
 
-            $validationWorkflow = $civiliteRepository->findAll();
+            $validationWorkflow = $this->listeSource($civiliteRepository);
 
 
 

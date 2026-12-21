@@ -70,7 +70,7 @@ class ApiTypeDocumentController extends ApiInterface
     public function index(TypeDocumentRepository $typeDocumentRepository): Response
     {
         try {
-            $typeDocuments = $typeDocumentRepository->findAll();
+            $typeDocuments = $this->listeSource($typeDocumentRepository);
             $response =  $this->responseData($typeDocuments, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             $this->setMessage("");

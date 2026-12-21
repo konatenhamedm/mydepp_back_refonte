@@ -41,7 +41,7 @@ class ApiCommentaireController extends ApiInterface
     public function index(CommentaireRepository $commentaireRepository): Response
     {
         try {
-            $commentaires = $commentaireRepository->findAll();
+            $commentaires = $this->listeSource($commentaireRepository);
             return $this->responseData($commentaires, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

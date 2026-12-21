@@ -32,7 +32,7 @@ class ApiCertificationQualiteController extends ApiInterface
     public function index(CertificationQualiteRepository $certificationQualiteRepository): Response
     {
         try {
-            $certificationQualites = $certificationQualiteRepository->findAll();
+            $certificationQualites = $this->listeSource($certificationQualiteRepository);
             return $this->responseData($certificationQualites, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

@@ -43,7 +43,7 @@ class ApiAvisController extends ApiInterface
     {
         try {
 
-            $avis = $avisRepository->findAll();
+            $avis = $this->listeSource($avisRepository);
 
 
 

@@ -32,7 +32,7 @@ class ApiTypeOrganisationController extends ApiInterface
     public function index(TypeOrganisationRepository $typeOrganisationRepository): Response
     {
         try {
-            $typeOrganisations = $typeOrganisationRepository->findAll();
+            $typeOrganisations = $this->listeSource($typeOrganisationRepository);
             return $this->responseData($typeOrganisations, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

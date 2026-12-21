@@ -38,7 +38,7 @@ class ApiTypeProfessionController extends ApiInterface
     {
         try {
 
-            $typeProfessions = $typeProfessionRepository->findAll();
+            $typeProfessions = $this->listeSource($typeProfessionRepository);
 
             $response =  $this->responseData($typeProfessions, 'group2', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {

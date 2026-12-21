@@ -41,7 +41,7 @@ class ApiTypeDiplomeController extends ApiInterface
     {
         try {
 
-            $typeDiplomes = $typeDiplomeRepository->findAll();
+            $typeDiplomes = $this->listeSource($typeDiplomeRepository);
 
 
 

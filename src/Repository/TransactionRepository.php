@@ -251,9 +251,16 @@ class TransactionRepository extends ServiceEntityRepository
 
     public function getFilteredTransactions($type, $search = null, $montant = null, $startDate = null, $endDate = null, $professionId = null, $state = null): array
     {
+        return $this->getFilteredTransactionsQb($type, $search, $montant, $startDate, $endDate, $professionId, $state)->getQuery()->getResult();
+    }
+
+    /** Requête filtrée (non exécutée) : permet la pagination en SQL. */
+    public function getFilteredTransactionsQb($type, $search = null, $montant = null, $startDate = null, $endDate = null, $professionId = null, $state = null): \Doctrine\ORM\QueryBuilder
+    {
         $qb = $this->createQueryBuilder('t')
             ->innerJoin('t.user', 'u')
             ->leftJoin('u.personne', 'p')
+            ->addSelect('u', 'p')
             ->andWhere('t.user IS NOT NULL');
 
         if ($type !== 'admin') {
@@ -304,7 +311,7 @@ class TransactionRepository extends ServiceEntityRepository
 
         $qb->orderBy('t.id', 'DESC');
 
-        return $qb->getQuery()->getResult();
+        return $qb;
     }
 
     public function getFilteredTransactionsKpis($type, $search = null, $montant = null, $startDate = null, $endDate = null, $professionId = null, $state = null): array
@@ -358,28 +365,16 @@ class TransactionRepository extends ServiceEntityRepository
             $qb->andWhere('t.state IN (0, 1)');
         }
 
-        $qb->select('t.montant, t.state');
-        $results = $qb->getQuery()->getScalarResult();
-
-        $montantTotal = 0;
-        $nombreSuccess = 0;
-        $nombreFail = 0;
-
-        foreach ($results as $r) {
-            $state = (int)$r['state'];
-            $mont = (int)$r['montant'];
-            if ($state === 1) {
-                $montantTotal += $mont;
-                $nombreSuccess++;
-            } elseif ($state === 0) {
-                $nombreFail++;
-            }
-        }
+        $r = $qb->select(
+            'COALESCE(SUM(CASE WHEN t.state = 1 THEN t.montant ELSE 0 END), 0) AS montantTotal',
+            'COALESCE(SUM(CASE WHEN t.state = 1 THEN 1 ELSE 0 END), 0) AS nombreSuccess',
+            'COALESCE(SUM(CASE WHEN t.state = 0 THEN 1 ELSE 0 END), 0) AS nombreFail'
+        )->getQuery()->getSingleResult();
 
         return [
-            'montantTotal' => $montantTotal,
-            'nombreSuccess' => $nombreSuccess,
-            'nombreFail' => $nombreFail,
+            'montantTotal' => (int) $r['montantTotal'],
+            'nombreSuccess' => (int) $r['nombreSuccess'],
+            'nombreFail' => (int) $r['nombreFail'],
         ];
     }
 

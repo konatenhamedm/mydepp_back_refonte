@@ -41,7 +41,7 @@ class ApiCiviliteController extends ApiInterface
     {
         try {
 
-            $civilites = $civiliteRepository->findAll();
+            $civilites = $this->listeSource($civiliteRepository);
 
 
 

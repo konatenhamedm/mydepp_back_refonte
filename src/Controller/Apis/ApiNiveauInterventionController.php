@@ -43,7 +43,7 @@ class ApiNiveauInterventionController extends ApiInterface
     {
         try {
 
-            $niveauInterventions = $niveauInterventionRepository->findAll();
+            $niveauInterventions = $this->listeSource($niveauInterventionRepository);
 
 
 

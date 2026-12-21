@@ -40,7 +40,7 @@ class ApiGenreController extends ApiInterface
     public function index(GenreRepository $genreRepository): Response
     {
         try {
-            $genres = $genreRepository->findAll();
+            $genres = $this->listeSource($genreRepository);
             return $this->responseData($genres, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

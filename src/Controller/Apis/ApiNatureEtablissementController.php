@@ -32,7 +32,7 @@ class ApiNatureEtablissementController extends ApiInterface
     public function index(NatureEtablissementRepository $natureEtablissementRepository): Response
     {
         try {
-            $natureEtablissements = $natureEtablissementRepository->findAll();
+            $natureEtablissements = $this->listeSource($natureEtablissementRepository);
             return $this->responseData($natureEtablissements, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

@@ -32,7 +32,7 @@ class ApiTypeDemandeEtablissementController extends ApiInterface
     public function index(TypeDemandeEtablissementRepository $typeDemandeEtablissementRepository): Response
     {
         try {
-            $typeDemandeEtablissements = $typeDemandeEtablissementRepository->findAll();
+            $typeDemandeEtablissements = $this->listeSource($typeDemandeEtablissementRepository);
             return $this->responseData($typeDemandeEtablissements, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

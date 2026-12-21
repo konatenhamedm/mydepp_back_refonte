@@ -40,7 +40,7 @@ class ApiPaysController extends ApiInterface
     public function index(PaysRepository $paysRepository): Response
     {
         try {
-            $pays = $paysRepository->findAll();
+            $pays = $this->listeSource($paysRepository);
             return $this->responseData($pays, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

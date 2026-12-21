@@ -40,7 +40,7 @@ class ApiCodeController extends ApiInterface
     public function index(CodeRepository $codeRepository): Response
     {
         try {
-            $codes = $codeRepository->findAll();
+            $codes = $this->listeSource($codeRepository);
             return $this->responseData($codes, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

@@ -41,7 +41,7 @@ class ApiDirectionController extends ApiInterface
     {
         try {
 
-            $directions = $directionRepository->findAll();
+            $directions = $this->listeSource($directionRepository);
 
 
 

@@ -273,6 +273,20 @@ class ApiInterface extends AbstractController
         return $response;
     } */
 
+    /**
+     * Source de données d'une liste : requête Doctrine (pagination, recherche et filtres
+     * exécutés en SQL) quand `with_pagination=true`, sinon la liste complète.
+     */
+    protected function listeSource($repository, string $alias = 'e')
+    {
+        $request = $this->paginationService->getRequest();
+        if ($request && $request->query->get('with_pagination') === 'true') {
+            return $repository->createQueryBuilder($alias)->orderBy($alias . '.id', 'ASC');
+        }
+
+        return $repository->findAll();
+    }
+
     public function responseData(
         $data = [],
         $group = null,
@@ -435,7 +449,11 @@ class ApiInterface extends AbstractController
             }
 
             $tabCounts = null;
-            if ($request && strpos($request->getPathInfo(), 'professionnel') !== false) {
+            // Les compteurs d'onglets ne servent qu'aux grilles paginées : inutile de les calculer sinon.
+            $estPagine = $paginate || $data instanceof PaginationInterface;
+            if (!$estPagine) {
+                // rien
+            } elseif ($request && strpos($request->getPathInfo(), 'professionnel') !== false) {
                 try {
                     $countsResult = $this->em->createQueryBuilder()
                         ->select('p.status, COUNT(u.id) as count')
@@ -481,38 +499,37 @@ class ApiInterface extends AbstractController
 
             $context = [AbstractNormalizer::GROUPS => $group];
 
+            // Le JSON des données est assemblé tel quel : plus d'aller-retour decode/encode
+            // (coûteux sur les grosses listes).
+            $enveloppe = static fn (array $meta, string $json): string =>
+                '{"code":200,"message":' . json_encode($meta['message'], JSON_UNESCAPED_UNICODE)
+                . ',"data":' . ($json === '' ? 'null' : $json)
+                . (isset($meta['pagination']) ? ',"pagination":' . json_encode($meta['pagination']) : '')
+                . (isset($meta['tabCounts']) ? ',"tabCounts":' . json_encode($meta['tabCounts']) : '')
+                . ',"errors":[]}';
+
             if ($paginate && $data instanceof PaginationInterface) {
                 $items = $this->serializer->serialize($data->getItems(), 'json', $context);
-
-                $responseData = [
-                    'code' => 200,
+                $meta = [
                     'message' => $this->getMessage(),
-                    'data' => json_decode($items),
                     'pagination' => [
                         'currentPage' => $data->getCurrentPageNumber(),
                         'totalItems'  => $data->getTotalItemCount(),
                         'itemsPerPage' => $data->getItemNumberPerPage(),
-                        'totalPages'  => ceil($data->getTotalItemCount() / $data->getItemNumberPerPage())
+                        'totalPages'  => (int) ceil($data->getTotalItemCount() / max(1, $data->getItemNumberPerPage())),
                     ],
-                    'errors' => []
                 ];
                 if ($tabCounts !== null) {
-                    $responseData['tabCounts'] = $tabCounts;
+                    $meta['tabCounts'] = $tabCounts;
                 }
-                $response = new JsonResponse($responseData, 200, $finalHeaders);
+                $response = JsonResponse::fromJsonString($enveloppe($meta, $items), 200, $finalHeaders);
             } else {
                 $json = $this->serializer->serialize($data, 'json', $context);
-
-                $responseData = [
-                    'code' => 200,
-                    'message' => $this->getMessage(),
-                    'data' => json_decode($json),
-                    'errors' => []
-                ];
+                $meta = ['message' => $this->getMessage()];
                 if ($tabCounts !== null) {
-                    $responseData['tabCounts'] = $tabCounts;
+                    $meta['tabCounts'] = $tabCounts;
                 }
-                $response = new JsonResponse($responseData, 200, $finalHeaders);
+                $response = JsonResponse::fromJsonString($enveloppe($meta, $json), 200, $finalHeaders);
             }
 
             $response->headers->set('Access-Control-Allow-Origin', '*');

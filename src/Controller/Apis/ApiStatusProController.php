@@ -41,7 +41,7 @@ class ApiStatusProController extends ApiInterface
     {
         try {
 
-            $statusPros = $statusProRepository->findAll();
+            $statusPros = $this->listeSource($statusProRepository);
 
 
 

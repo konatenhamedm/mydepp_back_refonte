@@ -41,7 +41,7 @@ class ApiLieuDiplomeController extends ApiInterface
     {
         try {
 
-            $lieuDiplomes = $lieuDiplomeRepository->findAll();
+            $lieuDiplomes = $this->listeSource($lieuDiplomeRepository);
 
 
 

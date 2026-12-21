@@ -32,7 +32,7 @@ class ApiServiceController extends ApiInterface
     public function index(ServiceRepository $serviceRepository): Response
     {
         try {
-            $services = $serviceRepository->findAll();
+            $services = $this->listeSource($serviceRepository);
             return $this->responseData($services, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

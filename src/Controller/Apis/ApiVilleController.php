@@ -49,7 +49,7 @@ class ApiVilleController extends ApiInterface
     {
         try {
 
-            $villes = $villeRepository->findAll();
+            $villes = $this->listeSource($villeRepository);
 
 
 

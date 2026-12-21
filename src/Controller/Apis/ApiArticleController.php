@@ -40,7 +40,7 @@ class ApiArticleController extends ApiInterface
     public function index(ArticleRepository $articleRepository): Response
     {
         try {
-            $articles = $articleRepository->findAll();
+            $articles = $this->listeSource($articleRepository);
             return $this->responseData($articles, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

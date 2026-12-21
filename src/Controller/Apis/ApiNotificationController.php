@@ -38,7 +38,7 @@ class ApiNotificationController extends ApiInterface
     {
         try {
 
-            $notifications = $notificationRepository->findAll();
+            $notifications = $this->listeSource($notificationRepository);
 
 
 

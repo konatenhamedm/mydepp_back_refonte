@@ -41,7 +41,7 @@ class ApiOrdreController extends ApiInterface
     {
         try {
 
-            $ordres = $ordreRepository->findAll();
+            $ordres = $this->listeSource($ordreRepository);
 
 
 

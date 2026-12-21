@@ -40,7 +40,7 @@ class ApiMessageController extends ApiInterface
     public function index(MessageRepository $messageRepository): Response
     {
         try {
-            $messages = $messageRepository->findAll();
+            $messages = $this->listeSource($messageRepository);
             return $this->responseData($messages, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

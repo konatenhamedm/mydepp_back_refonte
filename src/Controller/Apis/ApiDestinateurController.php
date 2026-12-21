@@ -40,7 +40,7 @@ class ApiDestinateurController extends ApiInterface
     public function index(DestinateurRepository $destinateurRepository): Response
     {
         try {
-            $destinateurs = $destinateurRepository->findAll();
+            $destinateurs = $this->listeSource($destinateurRepository);
             return $this->responseData($destinateurs, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

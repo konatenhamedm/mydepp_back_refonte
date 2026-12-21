@@ -40,7 +40,7 @@ class ApiRacineSequenceController extends ApiInterface
     public function index(RacineSequenceRepository $racineSequenceRepository): Response
     {
         try {
-            $racineSequence = $racineSequenceRepository->findAll();
+            $racineSequence = $this->listeSource($racineSequenceRepository);
             return $this->responseData($racineSequence, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

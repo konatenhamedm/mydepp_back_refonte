@@ -42,7 +42,7 @@ class ApiForumController extends ApiInterface
     {
         try {
 
-            $forums = $forumRepository->findAll();
+            $forums = $this->listeSource($forumRepository);
 
 
 

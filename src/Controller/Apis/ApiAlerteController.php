@@ -44,7 +44,7 @@ class ApiAlerteController extends ApiInterface
     public function index(AlerteRepository $alerteRepository): Response
     {
         try {
-            $alertes = $alerteRepository->findAll();
+            $alertes = $this->listeSource($alerteRepository);
             return $this->responseData($alertes, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

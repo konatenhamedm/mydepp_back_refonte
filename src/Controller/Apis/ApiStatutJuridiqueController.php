@@ -32,7 +32,7 @@ class ApiStatutJuridiqueController extends ApiInterface
     public function index(StatutJuridiqueRepository $statutJuridiqueRepository): Response
     {
         try {
-            $statutJuridiques = $statutJuridiqueRepository->findAll();
+            $statutJuridiques = $this->listeSource($statutJuridiqueRepository);
             return $this->responseData($statutJuridiques, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

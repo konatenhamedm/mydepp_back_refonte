@@ -40,7 +40,7 @@ class ApiTypePersonneController extends ApiInterface
     public function index(TypePersonneRepository $typePersonneRepository): Response
     {
         try {
-            $typePersonnes = $typePersonneRepository->findAll();
+            $typePersonnes = $this->listeSource($typePersonneRepository);
             return $this->responseData($typePersonnes, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

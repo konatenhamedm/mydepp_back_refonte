@@ -42,7 +42,7 @@ class ApiCommuneController extends ApiInterface
     {
         try {
 
-            $communes = $communeRepository->findAll();
+            $communes = $this->listeSource($communeRepository);
 
 
 

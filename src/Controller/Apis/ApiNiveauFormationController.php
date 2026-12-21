@@ -32,7 +32,7 @@ class ApiNiveauFormationController extends ApiInterface
     public function index(NiveauFormationRepository $niveauFormationRepository): Response
     {
         try {
-            $niveauFormations = $niveauFormationRepository->findAll();
+            $niveauFormations = $this->listeSource($niveauFormationRepository);
             return $this->responseData($niveauFormations, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);

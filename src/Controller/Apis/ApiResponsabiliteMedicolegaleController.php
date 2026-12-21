@@ -32,7 +32,7 @@ class ApiResponsabiliteMedicolegaleController extends ApiInterface
     public function index(ResponsabiliteMedicolegaleRepository $responsabiliteMedicolegaleRepository): Response
     {
         try {
-            $responsabiliteMedicolegales = $responsabiliteMedicolegaleRepository->findAll();
+            $responsabiliteMedicolegales = $this->listeSource($responsabiliteMedicolegaleRepository);
             return $this->responseData($responsabiliteMedicolegales, 'group1', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {
             return $this->responseData([], 'group1', ['Content-Type' => 'application/json']);
