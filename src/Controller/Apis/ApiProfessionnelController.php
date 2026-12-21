@@ -2225,8 +2225,10 @@ Situation professionnelle * */
                         $qb->andWhere("p.code LIKE 'MS%' AND SUBSTRING(p.code, 3, 4) >= :annee");
                     } elseif ($mode === 'a_jour_n1') {
                         // Déjà payé pour l'année suivante (N+1) ou au-delà.
-                        $qb->andWhere("p.code LIKE 'MS%' AND SUBSTRING(p.code, 3, 4) >= :anneeSuivante")
-                            ->setParameter('anneeSuivante', (string) ((int) $annee + 1));
+                        // Année exactement égale à N+1. Le numéro est MS<aaaa>… ou MS<2 lettres><aaaa>… (ex. MSNI2025…).
+                        $qb->andWhere("(p.code LIKE :n1a OR p.code LIKE :n1b)")
+                            ->setParameter('n1a', 'MS' . ((int) $annee + 1) . '%')
+                            ->setParameter('n1b', 'MS__' . ((int) $annee + 1) . '%');
                     } else {
                         $qb->andWhere("(p.code NOT LIKE 'MS%' OR SUBSTRING(p.code, 3, 4) < :annee)");
                     }
