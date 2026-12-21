@@ -32,6 +32,8 @@ use Symfony\Component\Routing\Attribute\Route;
 #[Route('/api/terrain')]
 class ApiTerrainController extends ApiInterface
 {
+    use \App\Controller\Apis\Config\PagineTrait;
+
     private const UPLOAD_SUBDIR = 'media_deeps/terrain';
     private const MAX_PHOTO_OCTETS = 8 * 1024 * 1024;
     private const MIMES_PHOTO = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
@@ -470,13 +472,65 @@ class ApiTerrainController extends ApiInterface
         $statut = trim((string) $request->query->get('statut', ''));
         $type = strtoupper(trim((string) $request->query->get('typeTerrain', '')));
 
-        return $this->json([
+        // Recherche, filtres et pagination en SQL
+        [$items, $pagination] = $this->paginerRequete(
+            $repository->queryByStatut($statut !== '' ? $statut : null, $type !== '' ? $type : null, $this->termeRecherche($request)),
+            $request,
+            't'
+        );
+
+        return $this->json(array_filter([
             'code' => 200,
-            'data' => array_map(
-                fn (EtablissementTerrain $t) => $this->serializeTerrain($t),
-                $repository->findByStatut($statut !== '' ? $statut : null, $type !== '' ? $type : null)
-            ),
-        ]);
+            'data' => array_map(fn (EtablissementTerrain $t) => $this->serializeTerrain($t), $items),
+            'pagination' => $pagination,
+        ], static fn ($v) => $v !== null));
+    }
+
+    /** Compteurs des onglets de la page Mission terrain (sans charger les listes). */
+    #[Route('/compteurs', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function compteurs(EtablissementTerrainRepository $repository, EtablissementRepository $etablissementRepository, PlaqueImmatriculationRepository $plaqueRepository): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
+
+        $compte = static fn (\Doctrine\ORM\QueryBuilder $qb, string $a): int => (int) $qb->select('COUNT(' . $a . '.id)')->resetDQLPart('orderBy')->getQuery()->getSingleScalarResult();
+
+        return $this->json(['code' => 200, 'data' => [
+            'releves' => $compte($repository->queryByStatut(), 't'),
+            'geoloc' => $compte($etablissementRepository->createQueryBuilder('e')->where('e.precisionGeolocalisation = :p')->setParameter('p', 'gps_terrain'), 'e'),
+            'plaques' => $compte($plaqueRepository->queryAvecPose(), 'p'),
+        ]]);
+    }
+
+    /** Plaques dont la pose a été géolocalisée : liste paginée (recherche en SQL). */
+    #[Route('/plaques-posees', methods: ['GET'])]
+    #[OA\Tag(name: 'terrain')]
+    public function listerPlaquesPosees(Request $request, PlaqueImmatriculationRepository $repository): Response
+    {
+        if ($denied = $this->checkAdminAccess()) {
+            return $denied;
+        }
+
+        [$items, $pagination] = $this->paginerRequete($repository->queryAvecPose($this->termeRecherche($request)), $request, 'p');
+
+        return $this->json(array_filter([
+            'code' => 200,
+            'data' => array_map(fn (PlaqueImmatriculation $p) => [
+                'id' => $p->getId(),
+                'source' => 'plaque',
+                'nom' => $p->getDenomination(),
+                'code' => $p->getImmatriculation(),
+                'adresse' => $p->getLocalisation(),
+                'latitude' => $p->getPoseLatitude(),
+                'longitude' => $p->getPoseLongitude(),
+                'agentNom' => $p->getPoseAgentNom(),
+                'date' => $p->getPoseDate()?->format(\DateTimeInterface::ATOM),
+                'telephone' => $p->getTelephoneEtablissement(),
+            ], $items),
+            'pagination' => $pagination,
+        ], static fn ($v) => $v !== null));
     }
 
     #[Route('/etablissements-inconnus/{id}/statut', methods: ['PUT', 'POST'], requirements: ['id' => '\d+'])]
@@ -512,22 +566,41 @@ class ApiTerrainController extends ApiInterface
     /** Établissements officiels dont la position a été relevée sur le terrain (à contrôler / réinitialiser). */
     #[Route('/geolocalisations', methods: ['GET'])]
     #[OA\Tag(name: 'terrain')]
-    public function listerGeolocalisations(EtablissementRepository $repository, GeolocalisationTerrainRepository $journalRepository): Response
+    public function listerGeolocalisations(Request $request, EtablissementRepository $repository, GeolocalisationTerrainRepository $journalRepository): Response
     {
         if ($denied = $this->checkAdminAccess()) {
             return $denied;
         }
 
-        $etabs = $repository->createQueryBuilder('e')
+        $qb = $repository->createQueryBuilder('e')
             ->where('e.precisionGeolocalisation = :p')
             ->setParameter('p', 'gps_terrain')
-            ->orderBy('e.updatedAt', 'DESC')
-            ->setMaxResults(500)
-            ->getQuery()->getResult();
+            ->orderBy('e.updatedAt', 'DESC');
+
+        if ($q = $this->termeRecherche($request)) {
+            $qb->andWhere('e.denomination LIKE :q OR e.code LIKE :q OR e.commune LIKE :q OR e.quartier LIKE :q
+                OR e.id IN (SELECT IDENTITY(ga.etablissement) FROM App\Entity\GeolocalisationTerrain ga WHERE ga.agentNom LIKE :q)')
+                ->setParameter('q', $q);
+        }
+        // Type de mission = celui du dernier relevé de l'établissement
+        $type = strtoupper(trim((string) $request->query->get('typeTerrain', '')));
+        if ($type !== '') {
+            $qb->andWhere('e.id IN (SELECT IDENTITY(gt.etablissement) FROM App\Entity\GeolocalisationTerrain gt
+                WHERE ' . ($type === 'NON_RENSEIGNE' ? 'gt.typeTerrain IS NULL' : 'gt.typeTerrain = :type') . '
+                AND gt.id = (SELECT MAX(gm.id) FROM App\Entity\GeolocalisationTerrain gm WHERE gm.etablissement = gt.etablissement))');
+            if ($type !== 'NON_RENSEIGNE') {
+                $qb->setParameter('type', $type);
+            }
+        }
+
+        if ($request->query->get('with_pagination') !== 'true') {
+            $qb->setMaxResults(500);
+        }
+        [$etabs, $pagination] = $this->paginerRequete($qb, $request, 'e');
 
         $derniers = $journalRepository->derniersParEtablissement(array_map(fn (Etablissement $e) => (int) $e->getId(), $etabs));
 
-        return $this->json([
+        return $this->json(array_filter([
             'code' => 200,
             'data' => array_map(function (Etablissement $e) use ($derniers) {
                 $g = $derniers[$e->getId()] ?? null;
@@ -543,7 +616,8 @@ class ApiTerrainController extends ApiInterface
                     'photoInterieur2' => $this->urlFichier($g?->getPhotoInterieur2()),
                 ];
             }, $etabs),
-        ]);
+            'pagination' => $pagination,
+        ], static fn ($v) => $v !== null));
     }
 
     /** Efface la position relevée sur le terrain et rétablit l'estimation automatique. */

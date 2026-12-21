@@ -96,10 +96,32 @@ class PlaqueImmatriculationRepository extends ServiceEntityRepository
      */
     public function findAvecPose(): array
     {
-        return $this->createQueryBuilder('p')
+        return $this->queryAvecPose()->getQuery()->getResult();
+    }
+
+    /** Plaques dont la pose a été géolocalisée (recherche facultative), non exécutée. */
+    public function queryAvecPose(?string $recherche = null): \Doctrine\ORM\QueryBuilder
+    {
+        $qb = $this->createQueryBuilder('p')
             ->where('p.poseLatitude IS NOT NULL AND p.poseLongitude IS NOT NULL')
-            ->orderBy('p.poseDate', 'DESC')
-            ->getQuery()
-            ->getResult();
+            ->orderBy('p.poseDate', 'DESC');
+        if ($recherche) {
+            $qb->andWhere('p.denomination LIKE :q OR p.immatriculation LIKE :q OR p.localisation LIKE :q OR p.poseAgentNom LIKE :q OR p.telephoneEtablissement LIKE :q')
+                ->setParameter('q', $recherche);
+        }
+
+        return $qb;
+    }
+
+    /** Toutes les plaques (recherche facultative), triées par dénomination, non exécutée. */
+    public function queryOrdered(?string $recherche = null): \Doctrine\ORM\QueryBuilder
+    {
+        $qb = $this->createQueryBuilder('p')->orderBy('p.denomination', 'ASC')->addOrderBy('p.id', 'ASC');
+        if ($recherche) {
+            $qb->andWhere('p.denomination LIKE :q OR p.immatriculation LIKE :q OR p.nature LIKE :q OR p.localisation LIKE :q OR p.numeroDossier LIKE :q OR p.telephoneEtablissement LIKE :q')
+                ->setParameter('q', $recherche);
+        }
+
+        return $qb;
     }
 }

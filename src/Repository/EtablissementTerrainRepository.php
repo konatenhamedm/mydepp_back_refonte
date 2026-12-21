@@ -39,6 +39,12 @@ class EtablissementTerrainRepository extends ServiceEntityRepository
      */
     public function findByStatut(?string $statut = null, ?string $typeTerrain = null): array
     {
+        return $this->queryByStatut($statut, $typeTerrain)->getQuery()->getResult();
+    }
+
+    /** Requête filtrée (statut, type de mission, recherche) non exécutée : paginable en SQL. */
+    public function queryByStatut(?string $statut = null, ?string $typeTerrain = null, ?string $recherche = null): \Doctrine\ORM\QueryBuilder
+    {
         $qb = $this->createQueryBuilder('t')->orderBy('t.id', 'DESC');
         if ($statut) {
             $qb->andWhere('t.statut = :s')->setParameter('s', $statut);
@@ -48,7 +54,11 @@ class EtablissementTerrainRepository extends ServiceEntityRepository
         } elseif ($typeTerrain) {
             $qb->andWhere('t.typeTerrain = :type')->setParameter('type', $typeTerrain);
         }
+        if ($recherche) {
+            $qb->andWhere('t.nom LIKE :q OR t.agentNom LIKE :q OR t.commune LIKE :q OR t.quartier LIKE :q OR t.adresse LIKE :q OR t.whatsapp LIKE :q')
+                ->setParameter('q', $recherche);
+        }
 
-        return $qb->getQuery()->getResult();
+        return $qb;
     }
 }

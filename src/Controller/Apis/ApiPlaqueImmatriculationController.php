@@ -27,6 +27,8 @@ use Symfony\Component\Routing\Attribute\Route;
 #[Route('/api/plaque-immatriculation')]
 class ApiPlaqueImmatriculationController extends ApiInterface
 {
+    use \App\Controller\Apis\Config\PagineTrait;
+
     private const DOSSIER_SIGNES = 'media_deeps/plaques';
     private const TAILLE_MAX_WORD = 10 * 1024 * 1024;
 
@@ -118,13 +120,23 @@ class ApiPlaqueImmatriculationController extends ApiInterface
 
     #[Route('/', methods: ['GET'])]
     #[OA\Tag(name: 'plaque-immatriculation')]
-    public function index(PlaqueImmatriculationRepository $repository): Response
+    public function index(Request $request, PlaqueImmatriculationRepository $repository): Response
     {
         if (!$this->isAdminUser()) {
             return $this->refusAdmin();
         }
 
-        return $this->reponse(array_map(fn ($p) => $this->resume($p), $repository->findAllOrdered()));
+        // Recherche et pagination en SQL (?search=&with_pagination=true&page=&limit=) ; sans pagination : liste filtrée complète (ZIP des QR codes)
+        [$plaques, $pagination] = $this->paginerRequete($repository->queryOrdered($this->termeRecherche($request)), $request, 'p');
+        $data = array_map(fn ($p) => $this->resume($p), $plaques);
+        if ($pagination === null) {
+            return $this->reponse($data);
+        }
+
+        $response = $this->json(['data' => $data, 'message' => 'Opération effectuée avec succès', 'status' => 200, 'pagination' => $pagination], 200);
+        $response->headers->set('Access-Control-Allow-Origin', '*');
+
+        return $response;
     }
 
     #[Route('/get/one/{id}', methods: ['GET'])]
