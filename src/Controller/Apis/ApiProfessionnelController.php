@@ -2142,7 +2142,7 @@ Situation professionnelle * */
     {
         try {
             $rawEtat = (string) $request->query->get('etat', 'a_jour');
-            $etat = \in_array($rawEtat, ['a_jour', 'non_a_jour', 'emails_envoyes'], true) ? $rawEtat : 'a_jour';
+            $etat = \in_array($rawEtat, ['a_jour', 'a_jour_n1', 'non_a_jour', 'emails_envoyes'], true) ? $rawEtat : 'a_jour';
             $statutRetrait = (string) $request->query->get('statut_retrait', 'tous');
             if (!\in_array($statutRetrait, ['tous', 'non_retiree', 'retiree'], true)) {
                 $statutRetrait = 'tous';
@@ -2223,6 +2223,10 @@ Situation professionnelle * */
                     // À jour : année du numéro (MSaaaa…) >= année en cours.
                     if ($mode === 'a_jour') {
                         $qb->andWhere("p.code LIKE 'MS%' AND SUBSTRING(p.code, 3, 4) >= :annee");
+                    } elseif ($mode === 'a_jour_n1') {
+                        // Déjà payé pour l'année suivante (N+1) ou au-delà.
+                        $qb->andWhere("p.code LIKE 'MS%' AND SUBSTRING(p.code, 3, 4) >= :anneeSuivante")
+                            ->setParameter('anneeSuivante', (string) ((int) $annee + 1));
                     } else {
                         $qb->andWhere("(p.code NOT LIKE 'MS%' OR SUBSTRING(p.code, 3, 4) < :annee)");
                     }
@@ -2379,6 +2383,7 @@ Situation professionnelle * */
                 'pagination' => ['currentPage' => $page, 'totalItems' => $total, 'itemsPerPage' => $limit],
                 'tabCounts'  => [
                     'a_jour'             => $count('a_jour', $statutRetrait, true),
+                    'a_jour_n1'          => $count('a_jour_n1', $statutRetrait, true),
                     'non_a_jour'         => $count('non_a_jour', $statutRetrait, true),
                     'emails_envoyes'     => $count('emails_envoyes', 'tous'),
                     'en_attente_retrait' => $count('emails_envoyes', 'non_retiree'),
