@@ -9,6 +9,8 @@ use OpenApi\Attributes as OA;
 use Nelmio\ApiDocBundle\Attribute\Model;
 
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Contracts\Cache\CacheInterface;
+use Symfony\Contracts\Cache\ItemInterface;
 use App\Controller\Apis\Config\ApiInterface;
 use App\Entity\Etablissement;
 use App\Entity\Professionnel;
@@ -296,98 +298,112 @@ class ApiStatistiqueController extends ApiInterface
         ProfessionRepository $professionRepository,
         ProfessionnelRepository $professionnelRepository,
         CiviliteRepository $civiliteRepository,
-        Request $request
+        Request $request,
+        CacheInterface $cache
     ): Response {
 
         try {
-            $periode = $request->query->get('periode');
-            $annee = $request->query->get('annee');
-            $mois = $request->query->get('mois');
-            $tranche = $request->query->get('tranche');
-            $startDate = null;
-            $endDate = null;
-            if ($annee !== "null" && $annee !== null && $periode !== "null" && $periode !== null) {
-                [$startDate, $endDate] = $this->getDateRangeFromPeriode((int)$annee, $periode, (int)$mois, (int)$tranche);
-                $stats2 = $professionnelRepository->findDiplomeStats(new \DateTime($startDate), new \DateTime($endDate));
-            } else {
-                $stats2 = $professionnelRepository->findDiplomeStats(null, null);
+            $cle = 'stat_generale_' . md5(json_encode([
+                $request->query->get('periode'), $request->query->get('annee'),
+                $request->query->get('mois'), $request->query->get('tranche'),
+            ]));
+            if ($request->query->get('refresh') === '1') {
+                $cache->delete($cle);
             }
-            //dd($stats2);
-            //dd($startDate,$endDate,$annee);
-
-
-
-            //dd($periode, $annee);
-            $stats = $professionnelRepository->countProByProfession((int)$annee, $periode, (int)$mois, (int)$tranche);
-            $dataTrancheAge = $professionnelRepository->countProByTrancheAge((int)$annee, $periode, (int)$mois, (int)$tranche);
-            $dataGenre = $professionnelRepository->countProByCiviliteGeneral((int)$annee, $periode, (int)$mois, (int)$tranche);
-            $dataAnnee = $professionnelRepository->countProByAnnee();
-            //dd($dataAnnee,$stats,$dataTrancheAge,$dataGenre);
-            //dd($dataAnnee);
-
-            $dataVille = $professionnelRepository->countProByVille((int)$annee, $periode, (int)$mois, (int)$tranche);
-            $dataRegion = $professionnelRepository->countProByRegion((int)$annee, $periode, (int)$mois, (int)$tranche);
-            $dataPays = $professionnelRepository->countProByPays((int)$annee, $periode, (int)$mois, (int)$tranche);
-            $isFirst = true; // Pour le premier élément sélectionné dans le Pie Chart
-
-            //dd($stats,$dataTrancheAge,$dataGenre,$dataAnnee,$dataVille,$dataRegion,$dataPays,$stats2);
-
-            // Préchargement des professions
-            //$codes = array_column($stats, 'libelle');
-            /*   $professions = $professionRepository->findBy(['code' => $codes]);
-            $professionMap = [];
-            foreach ($professions as $profession) {
-                $professionMap[$profession->getCode()] = $profession->getLibelle();
-            } */
-
-            $statsProfession = [];
-            $statsYear = [];
-            foreach ($stats as $stat) {
-                if ($stat['nombre'] > 0) {
-                    $statsProfession[] = [
-                        'name' => $stat['libelle'] ?? 'Inconnu',
-                        'y' => (int) $stat['nombre'],
-                        'sliced' => $isFirst,
-                        'selected' => $isFirst
+            // Calcul lourd (une dizaine de requêtes d'agrégation) : mis en cache 5 minutes.
+            $result = $cache->get($cle, function (ItemInterface $item) use ($request, $professionnelRepository) {
+                $item->expiresAfter(300);
+                $periode = $request->query->get('periode');
+                $annee = $request->query->get('annee');
+                $mois = $request->query->get('mois');
+                $tranche = $request->query->get('tranche');
+                $startDate = null;
+                $endDate = null;
+                if ($annee !== "null" && $annee !== null && $periode !== "null" && $periode !== null) {
+                    [$startDate, $endDate] = $this->getDateRangeFromPeriode((int)$annee, $periode, (int)$mois, (int)$tranche);
+                    $stats2 = $professionnelRepository->findDiplomeStats(new \DateTime($startDate), new \DateTime($endDate));
+                } else {
+                    $stats2 = $professionnelRepository->findDiplomeStats(null, null);
+                }
+                //dd($stats2);
+                //dd($startDate,$endDate,$annee);
+    
+    
+    
+                //dd($periode, $annee);
+                $stats = $professionnelRepository->countProByProfession((int)$annee, $periode, (int)$mois, (int)$tranche);
+                $dataTrancheAge = $professionnelRepository->countProByTrancheAge((int)$annee, $periode, (int)$mois, (int)$tranche);
+                $dataGenre = $professionnelRepository->countProByCiviliteGeneral((int)$annee, $periode, (int)$mois, (int)$tranche);
+                $dataAnnee = $professionnelRepository->countProByAnnee();
+                //dd($dataAnnee,$stats,$dataTrancheAge,$dataGenre);
+                //dd($dataAnnee);
+    
+                $dataVille = $professionnelRepository->countProByVille((int)$annee, $periode, (int)$mois, (int)$tranche);
+                $dataRegion = $professionnelRepository->countProByRegion((int)$annee, $periode, (int)$mois, (int)$tranche);
+                $dataPays = $professionnelRepository->countProByPays((int)$annee, $periode, (int)$mois, (int)$tranche);
+                $isFirst = true; // Pour le premier élément sélectionné dans le Pie Chart
+    
+                //dd($stats,$dataTrancheAge,$dataGenre,$dataAnnee,$dataVille,$dataRegion,$dataPays,$stats2);
+    
+                // Préchargement des professions
+                //$codes = array_column($stats, 'libelle');
+                /*   $professions = $professionRepository->findBy(['code' => $codes]);
+                $professionMap = [];
+                foreach ($professions as $profession) {
+                    $professionMap[$profession->getCode()] = $profession->getLibelle();
+                } */
+    
+                $statsProfession = [];
+                $statsYear = [];
+                foreach ($stats as $stat) {
+                    if ($stat['nombre'] > 0) {
+                        $statsProfession[] = [
+                            'name' => $stat['libelle'] ?? 'Inconnu',
+                            'y' => (int) $stat['nombre'],
+                            'sliced' => $isFirst,
+                            'selected' => $isFirst
+                        ];
+                    }
+                    $isFirst = false; // Désactiver la sélection après le premier élément
+    
+                }
+    
+                foreach ($dataAnnee as $key => $value) {
+    
+                    $statsYear[] = [
+                        'libelle' => $value['libelle'],
+                        'id' => (int) $value['libelle'],
+    
                     ];
                 }
-                $isFirst = false; // Désactiver la sélection après le premier élément
-
-            }
-
-            foreach ($dataAnnee as $key => $value) {
-
-                $statsYear[] = [
-                    'libelle' => $value['libelle'],
-                    'id' => (int) $value['libelle'],
-
+    
+                // Formattage générique
+                $statsVille = $this->formatStats($dataVille, 'libelle', true);
+                $statsPays = $this->formatStats($dataPays, 'libelle', true);
+                $statsRegions = $this->formatStats($dataRegion, 'libelle', true);
+                $statsGenre = $this->formatStats($dataGenre, 'civilite', true);
+                $statsAnnee = $this->formatStats($dataAnnee, 'libelle', true);
+                $statsTrancheAge = $this->formatStats($dataTrancheAge, 'tranche', true);
+    
+    
+                $result = [
+                    'professions' => array_reverse($statsProfession),
+                    'villes' => array_reverse($statsVille),
+                    'annees' => array_reverse($statsAnnee),
+                    'pays' => array_reverse($statsPays),
+                    'regions' => array_reverse($statsRegions),
+                    'genres' => array_reverse($statsGenre),
+                    'tranches_age' => $statsTrancheAge,
+                    'all_annees' => $statsYear,
+                    'dates' => [
+                        'debut' => $startDate,
+                        'fin' => $endDate
+                    ],
+                    'statistiques' => $stats2
                 ];
-            }
 
-            // Formattage générique
-            $statsVille = $this->formatStats($dataVille, 'libelle', true);
-            $statsPays = $this->formatStats($dataPays, 'libelle', true);
-            $statsRegions = $this->formatStats($dataRegion, 'libelle', true);
-            $statsGenre = $this->formatStats($dataGenre, 'civilite', true);
-            $statsAnnee = $this->formatStats($dataAnnee, 'libelle', true);
-            $statsTrancheAge = $this->formatStats($dataTrancheAge, 'tranche', true);
-
-
-            $result = [
-                'professions' => array_reverse($statsProfession),
-                'villes' => array_reverse($statsVille),
-                'annees' => array_reverse($statsAnnee),
-                'pays' => array_reverse($statsPays),
-                'regions' => array_reverse($statsRegions),
-                'genres' => array_reverse($statsGenre),
-                'tranches_age' => $statsTrancheAge,
-                'all_annees' => $statsYear,
-                'dates' => [
-                    'debut' => $startDate,
-                    'fin' => $endDate
-                ],
-                'statistiques' => $stats2
-            ];
+                return $result;
+            });
 
             return $this->json([
                 'code' => 200,

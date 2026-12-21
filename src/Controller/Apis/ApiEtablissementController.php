@@ -721,10 +721,7 @@ class ApiEtablissementController extends ApiInterface
         try {
             /* $etablissements = $etablissementRepository->findAll(); */
 
-            $etablissements = $userRepository->findBy(['typeUser' => 'ETABLISSEMENT'], ['id' => 'DESC']);
-
-
-            $formattedProfessionnels = array_map(function ($etablissement) use ($etablissementRepository) {
+            $formater = function ($etablissement) use ($etablissementRepository) {
                 $personne = $etablissement->getPersonne();
 
 
@@ -858,8 +855,46 @@ class ApiEtablissementController extends ApiInterface
                     ]
 
                 ];
-            }, $etablissements);
+            };
 
+            $requete = $this->paginationService->getRequest();
+            if ($requete && $requete->query->get('with_pagination') === 'true') {
+                // Liste paginée : filtre, recherche, comptage et pagination se font en SQL ;
+                // seules les lignes de la page affichée sont chargées et mises en forme.
+                $qb = $this->em->createQueryBuilder()
+                    ->select('u')
+                    ->from(\App\Entity\User::class, 'u')
+                    ->innerJoin(Etablissement::class, 'e', 'WITH', 'u.personne = e')
+                    ->andWhere('u.typeUser = :typeUser')
+                    ->setParameter('typeUser', 'ETABLISSEMENT')
+                    ->orderBy('u.id', 'DESC');
+
+                $statut = $requete->query->get('status');
+                if ($statut !== null && $statut !== '') {
+                    $qb->andWhere('e.status = :statut')->setParameter('statut', $statut);
+                }
+                $imputation = $requete->query->get('imputationData_id', $requete->query->get('imputationData.id'));
+                if ($imputation !== null && $imputation !== '') {
+                    $qb->andWhere('e.imputation = :imputation')->setParameter('imputation', (int) $imputation);
+                }
+                $recherche = trim((string) ($requete->query->get('search') ?? ''));
+                if ($recherche !== '') {
+                    $ou = $qb->expr()->orX();
+                    foreach (['denomination', 'nomRepresentant', 'numeroDossier', 'numeroEnregistrement', 'immatriculation', 'adresse', 'telephone', 'arreteAutorisation', 'commune', 'villeVillage', 'code', 'nom', 'prenoms'] as $champ) {
+                        $ou->add($qb->expr()->like('e.' . $champ, ':recherche'));
+                    }
+                    $ou->add($qb->expr()->like('u.email', ':recherche'));
+                    $qb->andWhere($ou)->setParameter('recherche', '%' . $recherche . '%');
+                }
+
+                $pagination = $this->paginationService->paginate($qb);
+                $pagination->setItems(array_map($formater, iterator_to_array($pagination->getItems())));
+
+                return $this->responseData($pagination, 'group_pro', ['Content-Type' => 'application/json']);
+            }
+
+            $etablissements = $userRepository->findBy(['typeUser' => 'ETABLISSEMENT'], ['id' => 'DESC']);
+            $formattedProfessionnels = array_map($formater, $etablissements);
 
             return $this->responseData($formattedProfessionnels, 'group_pro', ['Content-Type' => 'application/json']);
         } catch (\Exception $exception) {

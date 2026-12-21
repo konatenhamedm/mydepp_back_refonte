@@ -131,9 +131,9 @@ class ProfessionnelRepository extends ServiceEntityRepository
 
         if ($annee !== "null" && $annee !== null && $periode !== "null" && $periode !== null) {
             [$start, $end] = $this->getDateRangeFromPeriode($annee, $periode, $mois, $tranche);
-            $qb->andWhere("DATE_FORMAT(e.createdAt, '%Y-%m-%d') BETWEEN :start AND :end")
+            $qb->andWhere("e.createdAt >= :start AND e.createdAt < :end")
                 ->setParameter('start', $start->format('Y-m-d'))
-                ->setParameter('end', $end->format('Y-m-d'));
+                ->setParameter('end', (new \DateTime($end->format('Y-m-d')))->modify('+1 day')->format('Y-m-d'));
         }
 
         return $qb->getQuery()->getResult();
@@ -147,9 +147,9 @@ class ProfessionnelRepository extends ServiceEntityRepository
 
         if ($annee !== "null" && $annee !== null && $periode !== "null" && $periode !== null) {
             [$start, $end] = $this->getDateRangeFromPeriode($annee, $periode, $mois, $tranche);
-            $qb->where("DATE_FORMAT(p.createdAt, '%Y-%m-%d') BETWEEN :start AND :end")
+            $qb->where("p.createdAt >= :start AND p.createdAt < :end")
                 ->setParameter('start', $start->format('Y-m-d'))
-                ->setParameter('end', $end->format('Y-m-d'));
+                ->setParameter('end', (new \DateTime($end->format('Y-m-d')))->modify('+1 day')->format('Y-m-d'));
         }
 
         return $qb->getQuery()->getResult();
@@ -175,9 +175,9 @@ class ProfessionnelRepository extends ServiceEntityRepository
 
         if ($annee !== "null" && $annee !== null && $periode !== "null" && $periode !== null) {
             [$start, $end] = $this->getDateRangeFromPeriode($annee, $periode, $mois, $tranche);
-            $qb->andWhere("DATE_FORMAT(e.createdAt, '%Y-%m-%d') BETWEEN :start AND :end")
+            $qb->andWhere("e.createdAt >= :start AND e.createdAt < :end")
                 ->setParameter('start', $start->format('Y-m-d'))
-                ->setParameter('end', $end->format('Y-m-d'));
+                ->setParameter('end', (new \DateTime($end->format('Y-m-d')))->modify('+1 day')->format('Y-m-d'));
         }
 
         return $qb->getQuery()->getResult();
@@ -193,9 +193,9 @@ class ProfessionnelRepository extends ServiceEntityRepository
 
         if ($annee !== "null" && $annee !== null && $periode !== "null" && $periode !== null) {
             [$start, $end] = $this->getDateRangeFromPeriode($annee, $periode, $mois, $tranche);
-            $qb->andWhere("DATE_FORMAT(e.createdAt, '%Y-%m-%d') BETWEEN :start AND :end")
+            $qb->andWhere("e.createdAt >= :start AND e.createdAt < :end")
                 ->setParameter('start', $start->format('Y-m-d'))
-                ->setParameter('end', $end->format('Y-m-d'));
+                ->setParameter('end', (new \DateTime($end->format('Y-m-d')))->modify('+1 day')->format('Y-m-d'));
         }
 
         return $qb->getQuery()->getResult();
@@ -211,9 +211,9 @@ class ProfessionnelRepository extends ServiceEntityRepository
 
         if ($annee !== "null" && $annee !== null && $periode !== "null" && $periode !== null) {
             [$start, $end] = $this->getDateRangeFromPeriode($annee, $periode, $mois, $tranche);
-            $qb->andWhere("DATE_FORMAT(e.createdAt, '%Y-%m-%d') BETWEEN :start AND :end")
+            $qb->andWhere("e.createdAt >= :start AND e.createdAt < :end")
                 ->setParameter('start', $start->format('Y-m-d'))
-                ->setParameter('end', $end->format('Y-m-d'));
+                ->setParameter('end', (new \DateTime($end->format('Y-m-d')))->modify('+1 day')->format('Y-m-d'));
         }
 
         return $qb->getQuery()->getResult();
