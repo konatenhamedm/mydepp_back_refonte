@@ -593,6 +593,7 @@ class ApiPaiementController extends ApiInterface
                     "createdAt"         => $transaction->getCreatedAt()?->format('Y-m-d H:i:s'),
                     "nom"               => $personne ? $personne->getNom() : null,
                     "prenoms"           => $personne ? $personne->getPrenoms() : null,
+                    "code"              => $personne && method_exists($personne, 'getCode') ? $personne->getCode() : null,
                     "email"             => $transaction->getUser()->getEmail(),
                 ];
             }, $transactions);
