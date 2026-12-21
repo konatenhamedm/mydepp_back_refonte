@@ -2230,7 +2230,9 @@ Situation professionnelle * */
                     } else {
                         $qb->andWhere("(p.code NOT LIKE 'MS%' OR SUBSTRING(p.code, 3, 4) < :annee)");
                     }
-                    $qb->setParameter('annee', $annee);
+                    if ($mode !== 'a_jour_n1') {
+                        $qb->setParameter('annee', $annee);
+                    }
 
                     if ($applyRetraitOnOtherTabs) {
                         if ($subRetrait === 'non_retiree') {
