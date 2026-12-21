@@ -46,6 +46,15 @@ class NiveauIntervention
     #[Groups(["group1"])]
     private Collection $typeDocuments;
 
+    /**
+     * Nature d'établissement à laquelle ce niveau appartient.
+     * Null = niveau pas encore rattaché : il reste proposé pour toutes les natures.
+     */
+    #[ORM\ManyToOne(targetEntity: NatureEtablissement::class)]
+    #[ORM\JoinColumn(nullable: true, onDelete: 'SET NULL')]
+    #[Groups(["group1"])]
+    private ?NatureEtablissement $natureEtablissement = null;
+
     public function __construct()
     {
         $this->etablissements = new ArrayCollection();
@@ -119,6 +128,18 @@ class NiveauIntervention
                 $etablissement->setNiveauIntervention(null);
             }
         }
+
+        return $this;
+    }
+
+    public function getNatureEtablissement(): ?NatureEtablissement
+    {
+        return $this->natureEtablissement;
+    }
+
+    public function setNatureEtablissement(?NatureEtablissement $natureEtablissement): static
+    {
+        $this->natureEtablissement = $natureEtablissement;
 
         return $this;
     }

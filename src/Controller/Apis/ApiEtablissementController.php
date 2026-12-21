@@ -424,6 +424,17 @@ class ApiEtablissementController extends ApiInterface
     public function create(UserPasswordHasherInterface $hasher, NiveauInterventionRepository $niveauInterventionRepository, Utils $utils, LibelleGroupeRepository $libelleGroupeRepository, Request $request, SessionInterface $session, SendMailService $sendMailService, TransactionRepository $transactionRepository, GenreRepository $genreRepository, EtablissementRepository $etablissementRepository, TypePersonneRepository $typePersonneRepository, TypeDemandeEtablissementRepository $typeDemandeEtablissementRepository, TypeEtablissementRepository $typeEtablissementRepository, NatureEtablissementRepository $natureEtablissementRepository, TypeOrganisationRepository $typeOrganisationRepository, RegionRepository $regionRepository, DistrictRepository $districtRepository, StatutJuridiqueRepository $statutJuridiqueRepository, CiviliteRepository $civiliteRepository, ProfessionRepository $professionRepository, ResponsabiliteMedicolegaleRepository $responsabiliteMedicolegaleRepository, NiveauFormationRepository $niveauFormationRepository, StatusProRepository $statusProRepository, OrganismeEnregistrementRepository $organismeEnregistrementRepository, ServiceRepository $serviceRepository, CertificationQualiteRepository $certificationQualiteRepository): Response
     {
 
+        // Inscription directe, sans paiement : réservée aux niveaux d'intervention gratuits (0 F).
+        // Les niveaux payants passent par /api/paiement2/paiement.
+        $idNiveau = $request->get('niveauIntervention');
+        $niveauIntervention = $idNiveau ? $niveauInterventionRepository->find($idNiveau) : null;
+        if (!$niveauIntervention) {
+            return $this->json(['code' => 400, 'message' => "Niveau d'intervention introuvable."], 400);
+        }
+        if (!is_numeric($niveauIntervention->getMontant()) || (float) $niveauIntervention->getMontant() > 0) {
+            return $this->json(['code' => 402, 'message' => "Ce niveau d'intervention est payant : l'inscription passe par le paiement."], 402);
+        }
+
         $names = 'document_' . '01';
         $filePrefix  = str_slug($names);
         $filePath = $this->getUploadDir(self::UPLOAD_PATH, true);
@@ -438,7 +449,6 @@ class ApiEtablissementController extends ApiInterface
 
 
         $user = new User();
-        $user->setUsername($request->get('nomEntreprise') . " " . $this->numero());
         $user->setEmail($request->get('email'));
         $plainPassword = $request->get('password');
 
@@ -457,7 +467,7 @@ class ApiEtablissementController extends ApiInterface
 
             $typePersonne = $typePersonneRepository->findOneByCode($request->get('typePersonne'));
             $etablissement = new Etablissement();
-            $etablissement->setNiveauIntervention($niveauInterventionRepository->find($request->get('niveauIntervention')));
+            $etablissement->setNiveauIntervention($niveauIntervention);
 
             if ($typePersonne->getCode() === 'PHYSIQUE') {
                 $etablissement->setNom($request->get('nom'));
@@ -600,7 +610,7 @@ class ApiEtablissementController extends ApiInterface
             $etablissement->setStatus("acp_attente_dossier_depot_service_courrier");
 
 
-            $documents = $request->get('documents');
+            $documents = $request->get('documents') ?? [];
 
 
             $uploadedFiles = $request->files->get('documents');
@@ -608,8 +618,10 @@ class ApiEtablissementController extends ApiInterface
             foreach ($documents as $index => $doc) {
 
                 $newDocument = new Document();
-                $newDocument->setLibelle($doc['libelle'])
-                    ->setLibelleGroupe($libelleGroupeRepository->find($doc['libelleGroupe']));
+                $newDocument->setLibelle($doc['libelle'] ?? 'Document sans libellé');
+                if (!empty($doc['libelleGroupe'])) {
+                    $newDocument->setLibelleGroupe($libelleGroupeRepository->find($doc['libelleGroupe']));
+                }
 
                 if (isset($uploadedFiles[$index])) {
                     $fileKeys = [

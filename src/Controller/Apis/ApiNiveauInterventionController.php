@@ -6,6 +6,7 @@ use App\Controller\Apis\Config\ApiInterface;
 use App\DTO\NiveauInterventionDTO;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use App\Entity\NiveauIntervention;
+use App\Repository\NatureEtablissementRepository;
 use App\Repository\NiveauInterventionRepository;
 use App\Repository\TypeDocumentRepository;
 use App\Repository\UserRepository;
@@ -123,7 +124,7 @@ class ApiNiveauInterventionController extends ApiInterface
     )]
     #[OA\Tag(name: 'niveauIntervention')]
 
-    public function create(Request $request, NiveauInterventionRepository $niveauInterventionRepository): Response
+    public function create(Request $request, NiveauInterventionRepository $niveauInterventionRepository, NatureEtablissementRepository $natureEtablissementRepository): Response
     {
 
         $data = json_decode($request->getContent(), true);
@@ -136,6 +137,9 @@ class ApiNiveauInterventionController extends ApiInterface
         $niveauIntervention->setMontant($data['montant']);
         $niveauIntervention->setMontantRenouvellement($data['montantRenouvellement']);
         $niveauIntervention->setCode($code);
+        if (!empty($data['natureEtablissement'])) {
+            $niveauIntervention->setNatureEtablissement($natureEtablissementRepository->find($data['natureEtablissement']));
+        }
         $niveauIntervention->setCreatedBy($this->getUser());
         $niveauIntervention->setUpdatedBy($this->getUser());
         $errorResponse = $this->errorResponse($niveauIntervention);
@@ -174,7 +178,7 @@ class ApiNiveauInterventionController extends ApiInterface
     )]
     #[OA\Tag(name: 'niveauIntervention')]
 
-    public function update(Request $request, NiveauIntervention $niveauIntervention, NiveauInterventionRepository $niveauInterventionRepository): Response
+    public function update(Request $request, NiveauIntervention $niveauIntervention, NiveauInterventionRepository $niveauInterventionRepository, NatureEtablissementRepository $natureEtablissementRepository): Response
     {
         try {
             $data = json_decode($request->getContent());
@@ -188,6 +192,12 @@ class ApiNiveauInterventionController extends ApiInterface
                 $niveauIntervention->setCode($code);
                 $niveauIntervention->setMontant($data->montant);
                 $niveauIntervention->setMontantRenouvellement($data->montantRenouvellement);
+                // Champ absent = appel d'un ancien écran : on garde le rattachement existant.
+                if (property_exists($data, 'natureEtablissement')) {
+                    $niveauIntervention->setNatureEtablissement(
+                        $data->natureEtablissement ? $natureEtablissementRepository->find($data->natureEtablissement) : null
+                    );
+                }
                 $niveauIntervention->setUpdatedBy($this->getUser());
                 $niveauIntervention->setUpdatedAt();
                 $errorResponse = $this->errorResponse($niveauIntervention);
