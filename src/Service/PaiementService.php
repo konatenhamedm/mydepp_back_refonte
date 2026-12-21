@@ -60,6 +60,7 @@ class PaiementService
     private string $paiementUrl;
 
     public function __construct(
+        private \App\Service\TarifEtablissementService $tarifService,
         private TransactionRepository $transactionRepository,
         private HttpClientInterface $httpClient,
         private EntityManagerInterface $em,
@@ -281,7 +282,7 @@ class PaiementService
     {
         $data = json_decode($request->getContent(), true);
 
-        $montant = $request->get('type') == "professionnel" ? $this->professionRepository->find($request->get('profession'))->getMontantNouvelleDemande() : $this->niveauInterventionRepository->find($request->get('niveauIntervention'))->getMontant();
+        $montant = $request->get('type') == "professionnel" ? $this->professionRepository->find($request->get('profession'))->getMontantNouvelleDemande() : $this->tarifService->montantInscription($request->get('niveauIntervention'), $request->get('natureEtablissement'));
 
         $transaction = new Transaction();
         $transaction->setChannel("");
@@ -353,7 +354,7 @@ class PaiementService
     {
         $data = json_decode($request->getContent(), true);
 
-        $montant =  $this->niveauInterventionRepository->find($request->get('niveauIntervention'))->getMontantRenouvellement();
+        $montant = $this->tarifService->montantRenouvellement($request->get('niveauIntervention'), $request->get('natureEtablissement'));
 
         $transaction = new Transaction();
         $transaction->setChannel("");

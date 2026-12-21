@@ -421,7 +421,7 @@ class ApiEtablissementController extends ApiInterface
         ]
     )]
     #[OA\Tag(name: 'etablissement')]
-    public function create(UserPasswordHasherInterface $hasher, NiveauInterventionRepository $niveauInterventionRepository, Utils $utils, LibelleGroupeRepository $libelleGroupeRepository, Request $request, SessionInterface $session, SendMailService $sendMailService, TransactionRepository $transactionRepository, GenreRepository $genreRepository, EtablissementRepository $etablissementRepository, TypePersonneRepository $typePersonneRepository, TypeDemandeEtablissementRepository $typeDemandeEtablissementRepository, TypeEtablissementRepository $typeEtablissementRepository, NatureEtablissementRepository $natureEtablissementRepository, TypeOrganisationRepository $typeOrganisationRepository, RegionRepository $regionRepository, DistrictRepository $districtRepository, StatutJuridiqueRepository $statutJuridiqueRepository, CiviliteRepository $civiliteRepository, ProfessionRepository $professionRepository, ResponsabiliteMedicolegaleRepository $responsabiliteMedicolegaleRepository, NiveauFormationRepository $niveauFormationRepository, StatusProRepository $statusProRepository, OrganismeEnregistrementRepository $organismeEnregistrementRepository, ServiceRepository $serviceRepository, CertificationQualiteRepository $certificationQualiteRepository): Response
+    public function create(UserPasswordHasherInterface $hasher, NiveauInterventionRepository $niveauInterventionRepository, Utils $utils, LibelleGroupeRepository $libelleGroupeRepository, Request $request, SessionInterface $session, SendMailService $sendMailService, TransactionRepository $transactionRepository, GenreRepository $genreRepository, EtablissementRepository $etablissementRepository, TypePersonneRepository $typePersonneRepository, TypeDemandeEtablissementRepository $typeDemandeEtablissementRepository, TypeEtablissementRepository $typeEtablissementRepository, NatureEtablissementRepository $natureEtablissementRepository, TypeOrganisationRepository $typeOrganisationRepository, RegionRepository $regionRepository, DistrictRepository $districtRepository, StatutJuridiqueRepository $statutJuridiqueRepository, CiviliteRepository $civiliteRepository, ProfessionRepository $professionRepository, ResponsabiliteMedicolegaleRepository $responsabiliteMedicolegaleRepository, NiveauFormationRepository $niveauFormationRepository, StatusProRepository $statusProRepository, OrganismeEnregistrementRepository $organismeEnregistrementRepository, ServiceRepository $serviceRepository, CertificationQualiteRepository $certificationQualiteRepository, \App\Service\TarifEtablissementService $tarifService): Response
     {
 
         // Inscription directe, sans paiement : réservée aux niveaux d'intervention gratuits (0 F).
@@ -431,7 +431,8 @@ class ApiEtablissementController extends ApiInterface
         if (!$niveauIntervention) {
             return $this->json(['code' => 400, 'message' => "Niveau d'intervention introuvable."], 400);
         }
-        if (!is_numeric($niveauIntervention->getMontant()) || (float) $niveauIntervention->getMontant() > 0) {
+        $montantDu = $tarifService->montantInscription($niveauIntervention->getId(), $request->get('natureEtablissement'));
+        if (!is_numeric($montantDu) || (float) $montantDu > 0) {
             return $this->json(['code' => 402, 'message' => "Ce niveau d'intervention est payant : l'inscription passe par le paiement."], 402);
         }
 

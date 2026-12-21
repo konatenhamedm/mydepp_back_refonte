@@ -24,6 +24,7 @@ class PaiementProService
 
     use FileTrait;
     public function __construct(
+        private \App\Service\TarifEtablissementService $tarifService,
         private TransactionRepository $transactionRepository,
         private UserRepository $userRepository,
         private HttpClientInterface $httpClient,
@@ -72,7 +73,7 @@ class PaiementProService
 
         $montant = $type == "professionnel"
             ? $this->em->getRepository(\App\Entity\Profession::class)->find($professionInfo)->getMontantNouvelleDemande()
-            : $this->em->getRepository(\App\Entity\NiveauIntervention::class)->find($niveauInterventionInfo)->getMontant();
+            : $this->tarifService->montantInscription($niveauInterventionInfo, $request->get('natureEtablissement') ?? ($data['natureEtablissement'] ?? null));
 
         $phoneNumber = $data['phoneNumber'] ?? $data['numero']  ?? $request->get('phoneNumber') ?? $request->get('numero');
 
@@ -762,7 +763,7 @@ class PaiementProService
 
     public function traiterPaiementOpe(Request $request): array
     {
-        $montant = $this->em->getRepository(\App\Entity\NiveauIntervention::class)->find($request->get('niveauIntervention'))->getMontantRenouvellement();
+        $montant = $this->tarifService->montantRenouvellement($request->get('niveauIntervention'), $request->get('natureEtablissement'));
 
         $phoneNumber = $request->get('telephone') ?? $request->get('numero');
         

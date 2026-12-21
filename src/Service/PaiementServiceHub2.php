@@ -21,6 +21,7 @@ class PaiementServiceHub2
     private string $environment;
 
     public function __construct(
+        private \App\Service\TarifEtablissementService $tarifService,
         private EntityManagerInterface $em,
         private TransactionRepository $transactionRepository,
         private HttpClientInterface $httpClient,
@@ -343,8 +344,8 @@ class PaiementServiceHub2
                 return $profession->getMontantNouvelleDemande();
             } else {
                 $niveauId = $request->get('niveauIntervention') ?? $data['niveauIntervention'];
-                $niveau = $this->niveauInterventionRepository->find($niveauId);
-                return $niveau->getMontant();
+                $natureId = $request->get('natureEtablissement') ?? ($data['natureEtablissement'] ?? null);
+                return $this->tarifService->montantInscription($niveauId, $natureId);
             }
         }
 
@@ -353,7 +354,8 @@ class PaiementServiceHub2
         if ($user->getTypeUser() === 'PROFESSIONNEL') {
             return $user->getPersonne()->getProfession()->getMontantRenouvellement();
         } else {
-            return $user->getPersonne()->getNiveauIntervention()->getMontantRenouvellement();
+            $etab = $user->getPersonne();
+            return $this->tarifService->montantRenouvellement($etab->getNiveauIntervention()?->getId(), $etab->getNatureEtablissement()?->getId());
         }
     }
 
