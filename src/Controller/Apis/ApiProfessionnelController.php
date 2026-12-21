@@ -2221,8 +2221,10 @@ Situation professionnelle * */
                         ->setParameter('exclus', ['attente', 'rejete', 'refuse', 'accepte']);
 
                     // À jour : année du numéro (MSaaaa…) >= année en cours.
+                    // Année du numéro : MS<aaaa>… ou MS<2 lettres><aaaa>… (ex. MSNI2025…).
+                    $anneeCodeExpr = "(CASE WHEN SUBSTRING(p.code, 3, 1) < 'A' THEN SUBSTRING(p.code, 3, 4) ELSE SUBSTRING(p.code, 5, 4) END)";
                     if ($mode === 'a_jour') {
-                        $qb->andWhere("p.code LIKE 'MS%' AND SUBSTRING(p.code, 3, 4) >= :annee");
+                        $qb->andWhere("p.code LIKE 'MS%' AND " . $anneeCodeExpr . " >= :annee");
                     } elseif ($mode === 'a_jour_n1') {
                         // Déjà payé pour l'année suivante (N+1) ou au-delà.
                         // Année exactement égale à N+1. Le numéro est MS<aaaa>… ou MS<2 lettres><aaaa>… (ex. MSNI2025…).
@@ -2230,7 +2232,7 @@ Situation professionnelle * */
                             ->setParameter('n1a', 'MS' . ((int) $annee + 1) . '%')
                             ->setParameter('n1b', 'MS__' . ((int) $annee + 1) . '%');
                     } else {
-                        $qb->andWhere("(p.code NOT LIKE 'MS%' OR SUBSTRING(p.code, 3, 4) < :annee)");
+                        $qb->andWhere("(p.code NOT LIKE 'MS%' OR " . $anneeCodeExpr . " < :annee)");
                     }
                     if ($mode !== 'a_jour_n1') {
                         $qb->setParameter('annee', $annee);
@@ -2278,8 +2280,9 @@ Situation professionnelle * */
                         ->setParameter('civiliteId', $civiliteId);
                 }
                 if ($anneeCode !== '' && preg_match('/^\d{4}$/', $anneeCode)) {
-                    $qb->andWhere('p.code LIKE :anneeCodePrefix')
-                        ->setParameter('anneeCodePrefix', 'MS' . $anneeCode . '%');
+                    $qb->andWhere('(p.code LIKE :anneeCodeA OR p.code LIKE :anneeCodeB)')
+                        ->setParameter('anneeCodeA', 'MS' . $anneeCode . '%')
+                        ->setParameter('anneeCodeB', 'MS__' . $anneeCode . '%');
                 }
                 if ($mode !== 'emails_envoyes') {
                     if ($etatNotification === 'notifie') {
