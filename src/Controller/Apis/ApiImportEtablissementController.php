@@ -44,6 +44,9 @@ class ApiImportEtablissementController extends ApiInterface
         ['CONTACTS', 'Séparer plusieurs numéros par " / "', 28],
         ['CODE IDENTIFIANT', 'Facultatif', 22],
         ['IMMATRICULATION', 'Facultatif', 30],
+        ['ACCORD DE PRINCIPE', 'Oui / Non (vide = Oui)', 18],
+        ['DATE VALIDITE ACCORD DE PRINCIPE', 'Format AAAA-MM-JJ (facultatif)', 24],
+        ['EXPLOITATION AUTORISEE', 'Oui / Non (vide = Oui)', 20],
     ];
 
     private const LISTES = [
@@ -51,6 +54,8 @@ class ApiImportEtablissementController extends ApiInterface
         'FORME JURIDIQUE' => ['Association-ONG', 'Personne Physique (MME)', 'Personne Physique (MR)', 'SA', 'SARL', 'SARLP', 'SARLU', 'SAS'],
         'QUALITE' => ['Madame', 'Mesdames', 'Monsieur', 'Monsieur et Madame', 'Réligieuse', 'Réligieux'],
         'RESP. MED. SEXE' => ['Femme', 'Homme'],
+        'ACCORD DE PRINCIPE' => ['Oui', 'Non'],
+        'EXPLOITATION AUTORISEE' => ['Oui', 'Non'],
     ];
 
     private function reponse(mixed $data, string $message = 'Opération effectuée avec succès', int $statut = 200): JsonResponse
@@ -131,6 +136,7 @@ class ApiImportEtablissementController extends ApiInterface
             'Abidjan 1', 'Cocody-Bingerville', 'Commune de Cocody, quartier Riviera Palmeraie, rue des Jardins',
             'SARL', 'Monsieur', 'KOUASSI Jean', 'Dr KOUAME Awa, Médecin généraliste, N° ordre 1234', 'Femme',
             'N° 123/MSHPCMU/DGS/DEPPS du 11 août 2023', '2028-08-11', '0102030405 / 0506070809', '', '',
+            'Oui', '2024-06-30', 'Oui',
         ];
         foreach ($exemple as $i => $v) {
             $feuille->setCellValueExplicit(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1) . '3', $v, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
@@ -164,9 +170,9 @@ class ApiImportEtablissementController extends ApiInterface
 
     /** Aperçu : analyse du fichier sans aucune écriture en base. */
     #[Route('/apercu', name: 'api_import_etab_apercu', methods: ['POST'])]
-    public function apercu(Request $request, EsprListParser $parser): JsonResponse
+    public function apercu(Request $request, EsprListParser $parser, ImportEsprAutorisesCommand $commande): JsonResponse
     {
-        return $this->traiter($request, $parser, null, true);
+        return $this->traiter($request, $parser, $commande, true);
     }
 
     #[Route('/importer', name: 'api_import_etab_importer', methods: ['POST'])]
@@ -175,7 +181,7 @@ class ApiImportEtablissementController extends ApiInterface
         return $this->traiter($request, $parser, $commande, false);
     }
 
-    private function traiter(Request $request, EsprListParser $parser, ?ImportEsprAutorisesCommand $commande, bool $apercu): JsonResponse
+    private function traiter(Request $request, EsprListParser $parser, ImportEsprAutorisesCommand $commande, bool $apercu): JsonResponse
     {
         if (!$this->autorise()) {
             return $this->reponse(null, 'Action réservée à l\'administrateur.', 403);
@@ -218,6 +224,9 @@ class ApiImportEtablissementController extends ApiInterface
             $dedup['stats']['filtered_out'] = $hors;
             $dedup['stats']['unique_establishments'] = count($records);
 
+            $presents = $commande->dejaPresents($records);
+            $nbExistants = count(array_filter($presents));
+            $aujourdhui = new \DateTimeImmutable('today');
             $anomalies = [];
             $apercuLignes = [];
             foreach ($records as $i => $r) {
@@ -239,11 +248,17 @@ class ApiImportEtablissementController extends ApiInterface
                         'region' => $r['regionLibelle'] ?? null,
                         'district' => $r['districtLibelle'] ?? null,
                         'telephone' => $r['telephone'] ?? null,
+                        'accord' => ($r['accordPrincipe'] ?? true) ? 'Oui' : 'Non',
+                        'exploitation' => ($r['exploitation'] ?? true) ? 'Oui' : 'Non',
+                        'a_jour' => ($r['dateExpirationArrete'] ?? null) instanceof \DateTimeInterface && $r['dateExpirationArrete'] >= $aujourdhui ? 'À jour' : 'À renouveler',
+                        'existant' => $presents[$i] ? 'Déjà en base (mise à jour)' : 'Nouveau',
                         'expiration' => ($r['dateExpirationArrete'] ?? null) instanceof \DateTimeInterface ? $r['dateExpirationArrete']->format('Y-m-d') : null,
                     ];
                 }
             }
 
+            $dedup['stats']['deja_en_base'] = $nbExistants;
+            $dedup['stats']['nouveaux'] = count($records) - $nbExistants;
             $resultat = [
                 'stats' => $dedup['stats'],
                 'anomalies' => array_slice($anomalies, 0, 300),
@@ -252,7 +267,7 @@ class ApiImportEtablissementController extends ApiInterface
             ];
 
             if (!$apercu) {
-                $import = $commande->persistRecords($records, false, null);
+                $import = $commande->persistRecords($records, true, null);
                 $resultat['import'] = $import;
                 $resultat['referentiels_crees'] = array_filter($commande->getCreatedRefCounts());
             }

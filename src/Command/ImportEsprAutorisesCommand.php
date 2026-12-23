@@ -249,6 +249,23 @@ final class ImportEsprAutorisesCommand extends Command
         return Command::SUCCESS;
     }
 
+    /**
+     * Indique, pour chaque enregistrement, s'il existe déjà en base (mise à jour) ou non (création).
+     *
+     * @param list<array<string, mixed>> $records
+     * @return list<bool> true = déjà présent
+     */
+    public function dejaPresents(array $records): array
+    {
+        [$byImmat, $byArrete, $byDossierDenom, $byDenomDistrict] = $this->preloadExistingEstablishments();
+        $res = [];
+        foreach ($records as $row) {
+            $res[] = $this->findMatchingEntity($row, $byImmat, $byArrete, $byDossierDenom, $byDenomDistrict) !== null;
+        }
+
+        return $res;
+    }
+
     /** @return array<string, int> */
     public function getCreatedRefCounts(): array
     {
@@ -346,15 +363,27 @@ final class ImportEsprAutorisesCommand extends Command
         $dateExp = $row['dateExpirationArrete'] instanceof \DateTimeInterface ? $row['dateExpirationArrete'] : null;
         $dateSig = $row['dateSignatureArrete'] instanceof \DateTimeInterface ? $row['dateSignatureArrete'] : null;
 
-        if ($syncExpired && $dateExp !== null && $dateExp < $now) {
-            $etab->setStatus('renouvellement');
-        } else {
-            $etab->setStatus('oep_dossier_conforme');
+        // Accord de principe et exploitation : vides = autorisé (liste officielle des ESPR autorisés)
+        $accord = $row['accordPrincipe'] ?? null;
+        $exploit = $row['exploitation'] ?? null;
+        $exploit ??= ($accord === false ? false : true);
+        $accord ??= $exploit === true;
+
+        if ($exploit) {
+            // Autorisation d'exploitation : à jour si l'arrêté n'est pas expiré, sinon à renouveler
+            $etab->setStatus(($dateExp !== null && $dateExp < $now) ? 'renouvellement' : 'oep_dossier_conforme');
+        } elseif ($accord) {
+            $etab->setStatus('acp_dossier_valide_directrice');
+        } elseif ($etab->getStatus() === null) {
+            $etab->setStatus('acp_attente_dossier_depot_service_courrier');
         }
 
         $etab->setActived(true);
         $etab->setEnregistreeDepps(true);
-        $etab->setAccordMinistere(true);
+        $etab->setAccordMinistere($accord || $exploit);
+        if ($row['dateValiditeAccord'] instanceof \DateTimeInterface) {
+            $etab->setDateValiditeAccord(\DateTime::createFromInterface($row['dateValiditeAccord']));
+        }
         $etab->setACertificatConformite(true);
         $etab->setOrganismeEnregistrement($this->getOrCreateOrganismeDepps());
 

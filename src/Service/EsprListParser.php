@@ -87,6 +87,12 @@ final class EsprListParser
         'code id' => 'code_id',
         'code identifiant' => 'code_id',
         'immat' => 'immat',
+        'accord de principe' => 'accord',
+        'date validite accord de principe' => 'date_accord',
+        'date validite accord' => 'date_accord',
+        'exploitation autorisee' => 'exploitation',
+        'autorisation d exploitation' => 'exploitation',
+        'exploitation' => 'exploitation',
         'immatriculation' => 'immat',
     ];
 
@@ -310,7 +316,26 @@ final class EsprListParser
             'longitude' => $geo !== null ? (string) $geo['longitude'] : null,
             'lieuGeolocalisation' => $geo['lieu'] ?? null,
             'precisionGeolocalisation' => $geo['precision'] ?? null,
+            'accordPrincipe' => $this->parseOuiNon((string) ($row['accord'] ?? '')),
+            'dateValiditeAccord' => $this->parseDateExpiration((string) ($row['date_accord'] ?? '')),
+            'exploitation' => $this->parseOuiNon((string) ($row['exploitation'] ?? '')),
         ];
+    }
+
+    private function parseOuiNon(string $v): ?bool
+    {
+        $k = self::normalizeKey($v);
+        if ($k === '') {
+            return null;
+        }
+        if (\in_array($k, ['oui', 'o', 'yes', 'y', '1', 'true', 'ok', 'accorde', 'autorise'], true)) {
+            return true;
+        }
+        if (\in_array($k, ['non', 'n', 'no', '0', 'false', 'refuse', 'ko'], true)) {
+            return false;
+        }
+
+        return null;
     }
 
     public static function normalizeKey(string $value): string
