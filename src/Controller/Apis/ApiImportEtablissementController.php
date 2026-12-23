@@ -22,6 +22,7 @@ use Symfony\Component\Routing\Attribute\Route;
 class ApiImportEtablissementController extends ApiInterface
 {
     private const EXTENSIONS = ['xlsx', 'xls', 'csv'];
+    private const LIGNES_MAX = 500;
     private const TAILLE_MAX = 20 * 1024 * 1024;
 
     private const COLONNES = [
@@ -106,15 +107,14 @@ class ApiImportEtablissementController extends ApiInterface
             $feuille->setCellValue($lettre . '1', $titre);
             $feuille->setCellValue($lettre . '2', $aideTexte);
             $feuille->getColumnDimension($lettre)->setWidth($largeur);
-            $feuille->getStyle($lettre . '3:' . $lettre . '3000')->getNumberFormat()->setFormatCode('@');
+            $feuille->getStyle($lettre . '3:' . $lettre . '1000')->getNumberFormat()->setFormatCode('@');
 
             if (isset($plages[$titre])) {
-                for ($r = 3; $r <= 3000; ++$r) {
-                    $v = $feuille->getCell($lettre . $r)->getDataValidation();
-                    $v->setType(DataValidation::TYPE_LIST)->setAllowBlank(true)
-                        ->setShowDropDown(true)->setShowErrorMessage(false)
-                        ->setFormula1($plages[$titre]);
-                }
+                $v = new DataValidation();
+                $v->setType(DataValidation::TYPE_LIST)->setAllowBlank(true)
+                    ->setShowDropDown(true)->setShowErrorMessage(false)
+                    ->setFormula1($plages[$titre]);
+                $feuille->setDataValidation($lettre . '3:' . $lettre . '1000', $v);
             }
         }
         $derniere = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count(self::COLONNES));
@@ -146,6 +146,20 @@ class ApiImportEtablissementController extends ApiInterface
         $reponse->headers->set('Content-Disposition', 'attachment; filename="modele_import_etablissements.xlsx"');
 
         return $reponse;
+    }
+
+    #[Route('/filtres', name: 'api_import_etab_filtres', methods: ['GET'])]
+    public function filtres(): JsonResponse
+    {
+        if (!$this->autorise()) {
+            return $this->reponse(null, 'Action réservée à l\'administrateur.', 403);
+        }
+
+        return $this->reponse([
+            'natures' => $this->libelles('nature_etablissement'),
+            'regions' => $this->libelles('region'),
+            'max_lignes' => self::LIGNES_MAX,
+        ]);
     }
 
     /** Aperçu : analyse du fichier sans aucune écriture en base. */
@@ -184,6 +198,25 @@ class ApiImportEtablissementController extends ApiInterface
             $lignes = $parser->parseFile($chemin);
             $dedup = $parser->deduplicateAndMergeRenewals($lignes);
             $records = $dedup['records'];
+
+            // Filtres : limitent le fichier à une nature / une région sanitaire
+            $norm = static fn (?string $v) => EsprListParser::normalizeKey((string) $v);
+            $fNature = trim((string) $request->request->get('nature', ''));
+            $fRegion = trim((string) $request->request->get('region', ''));
+            $hors = 0;
+            if ($fNature !== '' || $fRegion !== '') {
+                $avant = count($records);
+                $records = array_values(array_filter($records, static function ($r) use ($fNature, $fRegion, $norm) {
+                    return ($fNature === '' || $norm($r['natureLibelle'] ?? '') === $norm($fNature))
+                        && ($fRegion === '' || $norm($r['regionLibelle'] ?? '') === $norm($fRegion));
+                }));
+                $hors = $avant - count($records);
+            }
+            if (count($records) > self::LIGNES_MAX) {
+                return $this->reponse(null, sprintf('Fichier trop volumineux : %d établissements (maximum %d par fichier). Découpez-le ou utilisez les filtres nature / région.', count($records), self::LIGNES_MAX), 422);
+            }
+            $dedup['stats']['filtered_out'] = $hors;
+            $dedup['stats']['unique_establishments'] = count($records);
 
             $anomalies = [];
             $apercuLignes = [];
