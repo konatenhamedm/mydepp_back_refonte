@@ -256,6 +256,56 @@ class ApiCarteInteractiveController extends ApiInterface
     }
 
     /**
+     * Carte PUBLIQUE : annuaire des professionnels immatriculés (numéro MS…).
+     * Seules les informations publiables sont exposées : ni téléphone, ni e-mail, ni pièces.
+     */
+    #[Route('/public/professionnels', methods: ['GET'])]
+    public function getProfessionnelsPublic(ProfessionnelRepository $professionnelRepository): Response
+    {
+        try {
+            $rows = $professionnelRepository->createQueryBuilder('p')
+                ->select('p.id', 'p.nom', 'p.prenoms', 'p.code', 'prof.libelle AS profession', 'r.libelle AS region', 'd.libelle AS district', 'v.libelle AS ville')
+                ->leftJoin('p.profession', 'prof')
+                ->leftJoin('p.region', 'r')
+                ->leftJoin('p.district', 'd')
+                ->leftJoin('p.ville', 'v')
+                ->andWhere('p.code LIKE :ms')->setParameter('ms', 'MS%')
+                ->orderBy('p.nom', 'ASC')
+                ->getQuery()->getArrayResult();
+
+            $anneeCourante = (int) date('Y');
+            $items = [];
+            foreach ($rows as $r) {
+                $annee = preg_match('/(?<!\d)((?:19|20)\d{2})(?!\d)/', (string) $r['code'], $m) ? (int) $m[1] : null;
+                $position = PlaqueGeolocalisation::estimerAvecContexte(
+                    $r['ville'] ?? null, null, $r['district'] ?? null, $r['region'] ?? null, 'pro|' . $r['id']
+                );
+                $items[] = [
+                    'id' => $r['id'],
+                    'nom' => $r['nom'],
+                    'prenoms' => $r['prenoms'],
+                    'numero' => $r['code'],
+                    'profession' => $r['profession'],
+                    'region' => $r['region'],
+                    'district' => $r['district'],
+                    'ville' => $r['ville'],
+                    'derniereAnnee' => $annee,
+                    'aJour' => $annee !== null && $annee >= $anneeCourante,
+                    'position' => $position,
+                ];
+            }
+
+            $reponse = $this->json(['status' => 'success', 'total' => \count($items), 'data' => $items]);
+            $reponse->headers->set('Cache-Control', 'public, max-age=300');
+            $reponse->headers->set('Access-Control-Allow-Origin', '*');
+
+            return $reponse;
+        } catch (\Throwable $e) {
+            return $this->json(['status' => 'error', 'message' => 'Annuaire momentanément indisponible'], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
      * Retourne la répartition par région sanitaire des établissements autorisés (même structure que /stats-regions).
      */
     #[Route('/stats-regions-etablissements', methods: ['GET'])]
