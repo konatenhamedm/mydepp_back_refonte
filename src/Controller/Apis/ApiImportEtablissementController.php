@@ -28,7 +28,7 @@ class ApiImportEtablissementController extends ApiInterface
         ['N°', 'Numéro de ligne (facultatif)', 6],
         ['NATURE', 'Liste déroulante', 28],
         ['NIVEAU D\'INTERVENTION', 'Liste déroulante', 34],
-        ['DENOMINATION', 'OBLIGATOIRE – nom de l\'établissement', 38],
+        ['DENOMINATION', 'OBLIGATOIRE – nom de l\'établissement (la ligne 3 est un exemple, ignorée à l\'import ; remplacez-la ou supprimez-la)', 38],
         ['N° DOSSIER', 'Ex : Dossier DEPPS n°102/2021', 28],
         ['REGION SANITAIRE', 'Ex : Abidjan 1', 20],
         ['DISTRICT SANITAIRE', 'Ex : Cocody-Bingerville', 24],
@@ -126,6 +126,16 @@ class ApiImportEtablissementController extends ApiInterface
             'font' => ['italic' => true, 'color' => ['rgb' => '666666']],
             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'EEF3FA']],
         ]);
+        $exemple = [
+            '1', 'Médicale', 'Centre Médical', '(EXEMPLE) CENTRE MEDICAL LA PAIX', 'Dossier DEPPS n°102/2021',
+            'Abidjan 1', 'Cocody-Bingerville', 'Commune de Cocody, quartier Riviera Palmeraie, rue des Jardins',
+            'SARL', 'Monsieur', 'KOUASSI Jean', 'Dr KOUAME Awa, Médecin généraliste, N° ordre 1234', 'Femme',
+            'N° 123/MSHPCMU/DGS/DEPPS du 11 août 2023', '2028-08-11', '0102030405 / 0506070809', '', '',
+        ];
+        foreach ($exemple as $i => $v) {
+            $feuille->setCellValueExplicit(\PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1) . '3', $v, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+        }
+        $feuille->getStyle("A3:{$derniere}3")->getFont()->getColor()->setRGB('888888');
         $feuille->freezePane('A3');
         $xl->setActiveSheetIndex(0);
 

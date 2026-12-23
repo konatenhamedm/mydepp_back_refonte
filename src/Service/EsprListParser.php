@@ -112,8 +112,8 @@ final class EsprListParser
         $parsed = [];
         foreach ($rawRows as $idx => $row) {
             $denomination = $this->cleanText($row['denomination'] ?? '');
-            if ($denomination === '') {
-                continue;
+            if ($denomination === '' || preg_match('/^(\(EXEMPLE\)|OBLIGATOIRE)/iu', $denomination)) {
+                continue; // ligne vide, ligne d'aide ou ligne d'exemple du modèle
             }
             $parsed[] = $this->normalizeRow($row, $idx + 1);
         }
