@@ -196,6 +196,66 @@ class ApiCarteInteractiveController extends ApiInterface
     }
 
     /**
+     * Carte PUBLIQUE (site web) : uniquement les informations destinées au public.
+     * Ni contacts, ni promoteur, ni responsable technique.
+     */
+    #[Route('/public/etablissements', methods: ['GET'])]
+    public function getEtablissementsPublic(EtablissementRepository $etablissementRepository): Response
+    {
+        try {
+            $etablissements = $etablissementRepository->createQueryBuilder('e')
+                ->leftJoin('e.region', 'r')->addSelect('r')
+                ->leftJoin('e.district', 'd')->addSelect('d')
+                ->leftJoin('e.natureEtablissement', 'nat')->addSelect('nat')
+                ->leftJoin('e.niveauIntervention', 'niv')->addSelect('niv')
+                ->leftJoin('e.statutJuridique', 'sj')->addSelect('sj')
+                ->andWhere('e.status IN (:statuses)')
+                ->setParameter('statuses', ['oep_dossier_conforme', 'renouvellement'])
+                ->orderBy('e.denomination', 'ASC')
+                ->getQuery()->getResult();
+
+            $now = new \DateTimeImmutable('today');
+            $items = [];
+            foreach ($etablissements as $etab) {
+                /** @var Etablissement $etab */
+                $dateExp = $etab->getDateExpirationArrete() ?? $etab->getDateValiditeAccord();
+                $estExpire = ($dateExp !== null && $dateExp < $now) || $etab->getStatus() === 'renouvellement';
+                $dateSig = $etab->getDateSignatureArrete() ?? $etab->getDateValidation();
+                $lib = static fn ($o) => $o ? ['id' => $o->getId(), 'libelle' => $o->getLibelle()] : null;
+
+                $items[] = [
+                    'id' => $etab->getId(),
+                    'denomination' => $etab->getDenomination(),
+                    'estExpire' => $estExpire,
+                    'nature' => $lib($etab->getNatureEtablissement()),
+                    'niveauIntervention' => $lib($etab->getNiveauIntervention()),
+                    'statutJuridique' => $lib($etab->getStatutJuridique()),
+                    'region' => $lib($etab->getRegion()),
+                    'district' => $lib($etab->getDistrict()),
+                    'villeVillage' => $etab->getVilleVillage(),
+                    'commune' => $etab->getCommune(),
+                    'quartier' => $etab->getQuartier(),
+                    'adresse' => $etab->getAdresse(),
+                    'numeroDossier' => $etab->getNumeroDossier() ?? $etab->getNumeroEnregistrement(),
+                    'immatriculation' => $etab->getImmatriculation(),
+                    'arreteAutorisation' => $etab->getArreteAutorisation(),
+                    'dateSignatureArrete' => $dateSig?->format('Y-m-d'),
+                    'dateExpirationArrete' => $dateExp?->format('Y-m-d'),
+                    'position' => $this->resolvePosition($etab),
+                ];
+            }
+
+            $reponse = $this->json(['status' => 'success', 'total' => \count($items), 'data' => $items]);
+            $reponse->headers->set('Cache-Control', 'public, max-age=300');
+            $reponse->headers->set('Access-Control-Allow-Origin', '*');
+
+            return $reponse;
+        } catch (\Throwable $e) {
+            return $this->json(['status' => 'error', 'message' => 'Carte momentanément indisponible'], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
      * Retourne la répartition par région sanitaire des établissements autorisés (même structure que /stats-regions).
      */
     #[Route('/stats-regions-etablissements', methods: ['GET'])]

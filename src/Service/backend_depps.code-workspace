@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "../.."
+		},
+		{
+			"path": "../../../front-end-tanstack"
+		},
+		{
+			"path": "../../../front-end"
+		}
+	],
+	"settings": {}
+}
