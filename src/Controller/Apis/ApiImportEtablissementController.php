@@ -1,0 +1,235 @@
+<?php
+
+namespace App\Controller\Apis;
+
+use App\Command\ImportEsprAutorisesCommand;
+use App\Controller\Apis\Config\ApiInterface;
+use App\Service\EsprListParser;
+use PhpOffice\PhpSpreadsheet\Cell\DataValidation;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\Routing\Attribute\Route;
+
+/**
+ * Import des établissements autorisés depuis un fichier Excel/CSV normalisé :
+ * modèle à télécharger, prévisualisation (sans écriture) puis import.
+ */
+#[Route('/api/import-etablissement')]
+class ApiImportEtablissementController extends ApiInterface
+{
+    private const EXTENSIONS = ['xlsx', 'xls', 'csv'];
+    private const TAILLE_MAX = 20 * 1024 * 1024;
+
+    private const COLONNES = [
+        ['N°', 'Numéro de ligne (facultatif)', 6],
+        ['NATURE', 'Liste déroulante', 28],
+        ['NIVEAU D\'INTERVENTION', 'Liste déroulante', 34],
+        ['DENOMINATION', 'OBLIGATOIRE – nom de l\'établissement', 38],
+        ['N° DOSSIER', 'Ex : Dossier DEPPS n°102/2021', 28],
+        ['REGION SANITAIRE', 'Ex : Abidjan 1', 20],
+        ['DISTRICT SANITAIRE', 'Ex : Cocody-Bingerville', 24],
+        ['LOCALISATION', 'Commune, quartier, rue, repère…', 40],
+        ['FORME JURIDIQUE', 'Liste déroulante', 22],
+        ['QUALITE', 'Liste déroulante', 20],
+        ['PROMOTEUR / PROPRIETAIRE', 'Nom et prénoms', 32],
+        ['RESPONSABLE TECHNIQUE DE SANTE', 'Nom, profession, N° ordre', 36],
+        ['RESP. MED. SEXE', 'Femme / Homme', 14],
+        ['ARRETE N° ET DATE DE SIGNATURE', 'Ex : N° 123/MSHPCMU/DGS/DEPPS du 11 août 2023', 44],
+        ['DATE D\'EXPIRATION', 'Format AAAA-MM-JJ', 18],
+        ['CONTACTS', 'Séparer plusieurs numéros par " / "', 28],
+        ['CODE IDENTIFIANT', 'Facultatif', 22],
+        ['IMMATRICULATION', 'Facultatif', 30],
+    ];
+
+    private const LISTES = [
+        'NATURE' => ['Médicale', 'Paramédicale', 'Laboratoire', 'Médecine Complémentaire et Alternative', 'Entreprise de Prestation de Service d’Appui à la Santé'],
+        'FORME JURIDIQUE' => ['Association-ONG', 'Personne Physique (MME)', 'Personne Physique (MR)', 'SA', 'SARL', 'SARLP', 'SARLU', 'SAS'],
+        'QUALITE' => ['Madame', 'Mesdames', 'Monsieur', 'Monsieur et Madame', 'Réligieuse', 'Réligieux'],
+        'RESP. MED. SEXE' => ['Femme', 'Homme'],
+    ];
+
+    private function reponse(mixed $data, string $message = 'Opération effectuée avec succès', int $statut = 200): JsonResponse
+    {
+        return $this->json(['data' => $data, 'message' => $message, 'status' => $statut], $statut);
+    }
+
+    private function autorise(): bool
+    {
+        $user = $this->getUser();
+        if (!$user) {
+            return false;
+        }
+        $roles = $user->getRoles();
+
+        return $user->getTypeUser() === 'ADMINISTRATEUR'
+            || array_intersect($roles, ['ROLE_SUPER_ADMIN', 'ROLE_ADMIN']) !== [];
+    }
+
+    #[Route('/modele', name: 'api_import_etab_modele', methods: ['GET'])]
+    public function modele(): StreamedResponse|JsonResponse
+    {
+        if (!$this->autorise()) {
+            return $this->reponse(null, 'Action réservée à l\'administrateur.', 403);
+        }
+
+        $xl = new Spreadsheet();
+        $feuille = $xl->getActiveSheet()->setTitle('Etablissements');
+        $aide = $xl->createSheet()->setTitle('Listes');
+
+        // Listes de référence : valeurs existantes en base + valeurs canoniques
+        $listes = self::LISTES;
+        $listes['NIVEAU D\'INTERVENTION'] = $this->libelles('niveau_intervention');
+        $listes['REGION SANITAIRE'] = $this->libelles('region');
+        $listes['DISTRICT SANITAIRE'] = $this->libelles('district');
+
+        $colListe = 1;
+        $plages = [];
+        foreach ($listes as $nom => $valeurs) {
+            $valeurs = array_values(array_unique($valeurs));
+            $lettre = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colListe);
+            $aide->setCellValue($lettre . '1', $nom);
+            foreach ($valeurs as $i => $v) {
+                $aide->setCellValue($lettre . ($i + 2), $v);
+            }
+            $plages[$nom] = sprintf("Listes!\$%s\$2:\$%s\$%d", $lettre, $lettre, max(2, count($valeurs) + 1));
+            $aide->getColumnDimension($lettre)->setWidth(40);
+            ++$colListe;
+        }
+        $aide->getStyle('A1:' . \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colListe - 1) . '1')->getFont()->setBold(true);
+
+        foreach (self::COLONNES as $i => [$titre, $aideTexte, $largeur]) {
+            $lettre = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1);
+            $feuille->setCellValue($lettre . '1', $titre);
+            $feuille->setCellValue($lettre . '2', $aideTexte);
+            $feuille->getColumnDimension($lettre)->setWidth($largeur);
+            $feuille->getStyle($lettre . '3:' . $lettre . '3000')->getNumberFormat()->setFormatCode('@');
+
+            if (isset($plages[$titre])) {
+                for ($r = 3; $r <= 3000; ++$r) {
+                    $v = $feuille->getCell($lettre . $r)->getDataValidation();
+                    $v->setType(DataValidation::TYPE_LIST)->setAllowBlank(true)
+                        ->setShowDropDown(true)->setShowErrorMessage(false)
+                        ->setFormula1($plages[$titre]);
+                }
+            }
+        }
+        $derniere = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count(self::COLONNES));
+        $feuille->getStyle("A1:{$derniere}1")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1E5AA8']],
+        ]);
+        $feuille->getStyle("A2:{$derniere}2")->applyFromArray([
+            'font' => ['italic' => true, 'color' => ['rgb' => '666666']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'EEF3FA']],
+        ]);
+        $feuille->freezePane('A3');
+        $xl->setActiveSheetIndex(0);
+
+        $reponse = new StreamedResponse(static function () use ($xl) {
+            (new Xlsx($xl))->save('php://output');
+        });
+        $reponse->headers->set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        $reponse->headers->set('Content-Disposition', 'attachment; filename="modele_import_etablissements.xlsx"');
+
+        return $reponse;
+    }
+
+    /** Aperçu : analyse du fichier sans aucune écriture en base. */
+    #[Route('/apercu', name: 'api_import_etab_apercu', methods: ['POST'])]
+    public function apercu(Request $request, EsprListParser $parser): JsonResponse
+    {
+        return $this->traiter($request, $parser, null, true);
+    }
+
+    #[Route('/importer', name: 'api_import_etab_importer', methods: ['POST'])]
+    public function importer(Request $request, EsprListParser $parser, ImportEsprAutorisesCommand $commande): JsonResponse
+    {
+        return $this->traiter($request, $parser, $commande, false);
+    }
+
+    private function traiter(Request $request, EsprListParser $parser, ?ImportEsprAutorisesCommand $commande, bool $apercu): JsonResponse
+    {
+        if (!$this->autorise()) {
+            return $this->reponse(null, 'Action réservée à l\'administrateur.', 403);
+        }
+        $fichier = $request->files->get('file');
+        if (!$fichier) {
+            return $this->reponse(null, 'Aucun fichier reçu.', 400);
+        }
+        $ext = strtolower($fichier->getClientOriginalExtension());
+        if (!in_array($ext, self::EXTENSIONS, true) || $fichier->getSize() > self::TAILLE_MAX) {
+            return $this->reponse(null, 'Fichier invalide (.xlsx, .xls ou .csv, 20 Mo max).', 400);
+        }
+
+        $dossier = sys_get_temp_dir();
+        $chemin = $dossier . '/imp_etab_' . bin2hex(random_bytes(8)) . '.' . $ext;
+        copy($fichier->getPathname(), $chemin);
+
+        try {
+            @set_time_limit(300);
+            $lignes = $parser->parseFile($chemin);
+            $dedup = $parser->deduplicateAndMergeRenewals($lignes);
+            $records = $dedup['records'];
+
+            $anomalies = [];
+            $apercuLignes = [];
+            foreach ($records as $i => $r) {
+                $probleme = [];
+                if (empty($r['natureLibelle'])) { $probleme[] = 'nature manquante'; }
+                if (empty($r['niveauLibelle'])) { $probleme[] = 'niveau d\'intervention manquant'; }
+                if (empty($r['numeroDossier'])) { $probleme[] = 'N° dossier manquant'; }
+                if (empty($r['telephone']) && empty($r['telephoneMobile']) && empty($r['telephoneFixe'])) { $probleme[] = 'contact manquant'; }
+                if (!($r['dateExpirationArrete'] ?? null) instanceof \DateTimeInterface) { $probleme[] = 'date d\'expiration illisible'; }
+                if ($probleme) {
+                    $anomalies[] = ['ligne' => $r['num'] ?? $i + 1, 'denomination' => $r['denomination'], 'problemes' => $probleme];
+                }
+                if ($i < 100) {
+                    $apercuLignes[] = [
+                        'denomination' => $r['denomination'],
+                        'nature' => $r['natureLibelle'] ?? null,
+                        'niveau' => $r['niveauLibelle'] ?? null,
+                        'dossier' => $r['numeroDossier'] ?? null,
+                        'region' => $r['regionLibelle'] ?? null,
+                        'district' => $r['districtLibelle'] ?? null,
+                        'telephone' => $r['telephone'] ?? null,
+                        'expiration' => ($r['dateExpirationArrete'] ?? null) instanceof \DateTimeInterface ? $r['dateExpirationArrete']->format('Y-m-d') : null,
+                    ];
+                }
+            }
+
+            $resultat = [
+                'stats' => $dedup['stats'],
+                'anomalies' => array_slice($anomalies, 0, 300),
+                'nb_anomalies' => count($anomalies),
+                'lignes' => $apercuLignes,
+            ];
+
+            if (!$apercu) {
+                $import = $commande->persistRecords($records, false, null);
+                $resultat['import'] = $import;
+                $resultat['referentiels_crees'] = array_filter($commande->getCreatedRefCounts());
+            }
+
+            return $this->reponse($resultat, $apercu ? 'Analyse terminée' : 'Import terminé');
+        } catch (\Throwable $e) {
+            return $this->reponse(null, 'Erreur : ' . $e->getMessage(), 422);
+        } finally {
+            @unlink($chemin);
+        }
+    }
+
+    /** @return list<string> */
+    private function libelles(string $table): array
+    {
+        $table = preg_replace('/[^a-z_]/', '', $table);
+        try {
+            return array_map('strval', $this->em->getConnection()->fetchFirstColumn("SELECT DISTINCT libelle FROM $table WHERE libelle IS NOT NULL ORDER BY libelle"));
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+}

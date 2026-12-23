@@ -249,11 +249,17 @@ final class ImportEsprAutorisesCommand extends Command
         return Command::SUCCESS;
     }
 
+    /** @return array<string, int> */
+    public function getCreatedRefCounts(): array
+    {
+        return $this->createdRefCounts;
+    }
+
     /**
      * @param list<array<string, mixed>> $records
      * @return array{created: int, updated: int, users_created: int}
      */
-    private function persistRecords(array $records, bool $syncExpired, SymfonyStyle $io): array
+    public function persistRecords(array $records, bool $syncExpired, ?SymfonyStyle $io = null): array
     {
         $this->preloadReferences();
         [$existingByImmat, $existingByArrete, $existingByDossierDenom, $existingByDenomDistrict, $linkedPersonneIds] = $this->preloadExistingEstablishments();
@@ -267,7 +273,7 @@ final class ImportEsprAutorisesCommand extends Command
         $usersCreated = 0;
         $seqCounter = $this->countCurrentEstablishments();
 
-        $io->progressStart(\count($records));
+        $io?->progressStart(\count($records));
 
         foreach ($records as $idx => $row) {
             $etab = $this->findMatchingEntity(
@@ -313,11 +319,11 @@ final class ImportEsprAutorisesCommand extends Command
                 $this->em->flush();
             }
 
-            $io->progressAdvance();
+            $io?->progressAdvance();
         }
 
         $this->em->flush();
-        $io->progressFinish();
+        $io?->progressFinish();
 
         return [
             'created' => $created,
