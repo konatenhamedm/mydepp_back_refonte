@@ -82,7 +82,7 @@ class ApiVilleController extends ApiInterface
     {
         try {
 
-            $villes = $villeRepository->findBy(['district' => $district]);
+            $villes = $villeRepository->findBy(['district' => $district, 'actif' => true]);
 
 
 
@@ -235,9 +235,8 @@ class ApiVilleController extends ApiInterface
                 $this->setStatusCode(300);
                 $response = $this->response('[]');
             }
-        } catch (\Exception $exception) {
-            $this->setMessage("");
-            $response = $this->response('[]');
+        } catch (\Throwable $exception) {
+            return new JsonResponse(['message' => 'Modification impossible : ' . $exception->getMessage(), 'status' => 500], 500);
         }
         return $response;
     }

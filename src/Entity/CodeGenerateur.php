@@ -12,7 +12,8 @@ use Symfony\Component\Serializer\Attribute\Groups as Group;
 class CodeGenerateur
 {
 
-    use TraitEntity; 
+    use TraitEntity;
+    use TraitActif; 
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

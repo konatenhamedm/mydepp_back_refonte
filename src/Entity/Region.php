@@ -12,7 +12,8 @@ use Symfony\Component\Serializer\Attribute\Groups as Group;
 #[ORM\Entity(repositoryClass: RegionRepository::class)]
 class Region
 {
-    use TraitEntity; 
+    use TraitEntity;
+    use TraitActif; 
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

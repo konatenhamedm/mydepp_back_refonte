@@ -12,7 +12,8 @@ use Symfony\Component\Serializer\Attribute\Groups as Group;
 #[ORM\Entity(repositoryClass: VilleRepository::class)]
 class Ville
 {
-    use TraitEntity; //je suis en mode test
+    use TraitEntity;
+    use TraitActif; //je suis en mode test
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

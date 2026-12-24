@@ -12,6 +12,7 @@ use Symfony\Component\Serializer\Attribute\Groups as Group;
 #[ORM\Entity(repositoryClass: LieuDiplomeRepository::class)]
 class LieuDiplome
 { use TraitEntity;
+    use TraitActif;
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]

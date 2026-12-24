@@ -13,7 +13,8 @@ use Symfony\Bridge\Doctrine\Validator\Constraints\UniqueEntity;
 class TypeProfession
 {
 
-    use TraitEntity; 
+    use TraitEntity;
+    use TraitActif; 
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

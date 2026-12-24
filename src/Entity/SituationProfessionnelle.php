@@ -13,7 +13,8 @@ use Symfony\Component\Serializer\Attribute\Groups as Group;
 class SituationProfessionnelle
 {
 
-    use TraitEntity; 
+    use TraitEntity;
+    use TraitActif; 
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

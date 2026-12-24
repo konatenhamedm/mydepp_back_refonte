@@ -11,7 +11,8 @@ use Symfony\Bridge\Doctrine\Validator\Constraints\UniqueEntity;
 class AdminDocument
 {
 
-    use TraitEntity; 
+    use TraitEntity;
+    use TraitActif; 
 
 
     #[ORM\Id]

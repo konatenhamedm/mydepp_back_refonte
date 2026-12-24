@@ -13,6 +13,7 @@ class Ordre
 {
 
 use TraitEntity;
+    use TraitActif;
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]

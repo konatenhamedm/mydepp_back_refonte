@@ -14,6 +14,7 @@ class TypeDiplome
 {
 
     use TraitEntity;
+    use TraitActif;
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]

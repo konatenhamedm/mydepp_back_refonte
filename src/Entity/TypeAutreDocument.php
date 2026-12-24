@@ -12,6 +12,7 @@ use Doctrine\Common\Collections\Collection;
 class TypeAutreDocument
 {
     use TraitEntity;
+    use TraitActif;
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

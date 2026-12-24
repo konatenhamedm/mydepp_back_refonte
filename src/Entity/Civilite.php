@@ -13,7 +13,8 @@ use Symfony\Component\Validator\Constraints as Assert;
 #[ORM\Entity(repositoryClass: CiviliteRepository::class)]
 class Civilite
 {
-    use TraitEntity; 
+    use TraitEntity;
+    use TraitActif; 
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

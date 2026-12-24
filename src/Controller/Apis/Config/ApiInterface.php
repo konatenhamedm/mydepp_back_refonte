@@ -280,11 +280,22 @@ class ApiInterface extends AbstractController
     protected function listeSource($repository, string $alias = 'e')
     {
         $request = $this->paginationService->getRequest();
+
+        // Référentiels à suppression logique : les éléments désactivés ne sont proposés nulle part,
+        // sauf dans les pages de paramétrage (?inclure_inactifs=true).
+        $masquerInactifs = $this->em->getClassMetadata($repository->getClassName())->hasField('actif')
+            && !($request && $request->query->get('inclure_inactifs') === 'true');
+
         if ($request && $request->query->get('with_pagination') === 'true') {
-            return $repository->createQueryBuilder($alias)->orderBy($alias . '.id', 'ASC');
+            $qb = $repository->createQueryBuilder($alias)->orderBy($alias . '.id', 'ASC');
+            if ($masquerInactifs) {
+                $qb->andWhere($alias . '.actif = true');
+            }
+
+            return $qb;
         }
 
-        return $repository->findAll();
+        return $masquerInactifs ? $repository->findBy(['actif' => true]) : $repository->findAll();
     }
 
     public function responseData(

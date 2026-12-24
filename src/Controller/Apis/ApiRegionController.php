@@ -126,7 +126,7 @@ class ApiRegionController extends ApiInterface
         $data = json_decode($request->getContent(), true);
         $region = new Region();
         $region->setLibelle($data['libelle']);
-        $region->setCode($data['code']);
+        $region->setCode((string) ($data['code'] ?? ''));
         $region->setDirection($directionRepository->find($data['direction']));
         $region->setCreatedBy($this->getUser());
         $region->setUpdatedBy($this->getUser());
@@ -172,7 +172,7 @@ class ApiRegionController extends ApiInterface
             if ($region != null) {
 
                 $region->setLibelle($data->libelle);
-                $region->setCode($data->code);
+                $region->setCode((string) ($data->code ?? ""));
                 $region->setDirection($directionRepository->find($data->direction));
                 $region->setUpdatedBy($this->getUser());
                 $region->setUpdatedAt();
@@ -193,9 +193,8 @@ class ApiRegionController extends ApiInterface
                 $this->setStatusCode(300);
                 $response = $this->response('[]');
             }
-        } catch (\Exception $exception) {
-            $this->setMessage("");
-            $response = $this->response('[]');
+        } catch (\Throwable $exception) {
+            return new JsonResponse(['message' => 'Modification impossible : ' . $exception->getMessage(), 'status' => 500], 500);
         }
         return $response;
     }

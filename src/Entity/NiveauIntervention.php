@@ -11,6 +11,7 @@ use Symfony\Component\Serializer\Attribute\Groups;
 #[ORM\Entity(repositoryClass: NiveauInterventionRepository::class)]
 class NiveauIntervention
 { use TraitEntity;
+    use TraitActif;
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]

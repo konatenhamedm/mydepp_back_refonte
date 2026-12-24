@@ -12,6 +12,7 @@ use Symfony\Component\Serializer\Attribute\Groups as Group;
 class Specialite
 {
     use TraitEntity;
+    use TraitActif;
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

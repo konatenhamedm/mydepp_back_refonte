@@ -14,6 +14,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 class Genre
 {
     use TraitEntity;
+    use TraitActif;
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]

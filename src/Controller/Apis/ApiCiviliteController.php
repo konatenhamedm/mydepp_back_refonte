@@ -194,9 +194,8 @@ class ApiCiviliteController extends ApiInterface
                 $this->setStatusCode(300);
                 $response = $this->response('[]');
             }
-        } catch (\Exception $exception) {
-            $this->setMessage("");
-            $response = $this->response('[]');
+        } catch (\Throwable $exception) {
+            return new JsonResponse(['message' => 'Modification impossible : ' . $exception->getMessage(), 'status' => 500], 500);
         }
         return $response;
     }

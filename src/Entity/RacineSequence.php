@@ -12,6 +12,7 @@ class RacineSequence
 { 
 
     use TraitEntity;
+    use TraitActif;
 
     #[ORM\Id]
     #[ORM\GeneratedValue]

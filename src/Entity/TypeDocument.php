@@ -13,6 +13,7 @@ use Symfony\Bridge\Doctrine\Validator\Constraints\UniqueEntity;
 class TypeDocument
 {
     use TraitEntity;
+    use TraitActif;
 
     
     #[ORM\Id]
