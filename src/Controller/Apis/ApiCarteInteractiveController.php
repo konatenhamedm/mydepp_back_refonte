@@ -202,6 +202,9 @@ class ApiCarteInteractiveController extends ApiInterface
     #[Route('/public/etablissements', methods: ['GET'])]
     public function getEtablissementsPublic(EtablissementRepository $etablissementRepository): Response
     {
+        // Option : les dates de l'arrêté ne sont publiées que si CARTE_PUBLIQUE_DATES=1 (variable d'environnement).
+        $afficherDates = filter_var($_SERVER['CARTE_PUBLIQUE_DATES'] ?? $_ENV['CARTE_PUBLIQUE_DATES'] ?? '0', FILTER_VALIDATE_BOOLEAN);
+
         try {
             $etablissements = $etablissementRepository->createQueryBuilder('e')
                 ->leftJoin('e.region', 'r')->addSelect('r')
@@ -239,10 +242,11 @@ class ApiCarteInteractiveController extends ApiInterface
                     'numeroDossier' => $etab->getNumeroDossier() ?? $etab->getNumeroEnregistrement(),
                     'immatriculation' => $etab->getImmatriculation(),
                     'arreteAutorisation' => $etab->getArreteAutorisation(),
+                    'position' => $this->resolvePosition($etab),
+                ] + ($afficherDates ? [
                     'dateSignatureArrete' => $dateSig?->format('Y-m-d'),
                     'dateExpirationArrete' => $dateExp?->format('Y-m-d'),
-                    'position' => $this->resolvePosition($etab),
-                ];
+                ] : []);
             }
 
             $reponse = $this->json(['status' => 'success', 'total' => \count($items), 'data' => $items]);
