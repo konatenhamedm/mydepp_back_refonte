@@ -8,6 +8,49 @@ framework:
     #esi: true
     #fragments: true
 
+    # IP réelle du visiteur derrière un proxy / CDN (ex. TRUSTED_PROXIES=REMOTE_ADDR ou une liste d'IP/CIDR).
+    # Sans cette variable, seule l'adresse directe de la connexion est utilisée (serveur sans proxy).
+    trusted_proxies: '%env(default::TRUSTED_PROXIES)%'
+    trusted_headers: ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port']
+
+    # Limitation de débit (anti force brute, anti robots). Appliquée par App\EventListener\RateLimitListener.
+    rate_limiter:
+        # Connexion : par IP, puis par couple IP + compte ciblé.
+        # Le front tente deux plateformes (backoffice puis front) : une tentative = jusqu'à 2 appels.
+        login_ip:
+            policy: sliding_window
+            limit: 20
+            interval: '1 minute'
+        login_compte:
+            policy: sliding_window
+            limit: 10
+            interval: '5 minutes'
+        # Mot de passe oublié / réinitialisation / changement de mot de passe
+        mot_de_passe:
+            policy: sliding_window
+            limit: 5
+            interval: '15 minutes'
+        # Création de compte (inscription)
+        inscription:
+            policy: sliding_window
+            limit: 10
+            interval: '1 hour'
+        # Vérification d'existence d'un e-mail (énumération de comptes)
+        verif_email:
+            policy: sliding_window
+            limit: 20
+            interval: '1 minute'
+        # Routes publiques (carte, présence, plaques…)
+        public:
+            policy: sliding_window
+            limit: 120
+            interval: '1 minute'
+        # Plafond général de l'API par IP
+        api:
+            policy: sliding_window
+            limit: 600
+            interval: '1 minute'
+
 when@test:
     framework:
         test: true
